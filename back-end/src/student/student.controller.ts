@@ -1,8 +1,20 @@
-import { Body, Controller, Delete, Param, Patch, Post } from '@nestjs/common';
+import {
+    Body,
+    Controller,
+    Delete,
+    Param,
+    Patch,
+    Post,
+    UploadedFiles,
+    UseInterceptors,
+} from '@nestjs/common';
 import { StudentProfileService } from './profile/student-profile.service.js';
 import { StudentAvailabilityService } from './availability/student-availability.service.js';
 import { StudentSkillService } from './student-skills/student-skill.service.js';
-import { type StudentProfileUpdateDto, studentProfileUpdateSchema } from './profile/dto/student-profile.dto.js';
+import {
+    type StudentProfileUpdateDto,
+    studentProfileUpdateSchema,
+} from './profile/dto/student-profile.dto.js';
 import {
     type StudentAvailabilityRegistrationDto,
     studentAvailabilityRegistrationSchema,
@@ -11,6 +23,7 @@ import {
     type StudentSkillCreateDto,
     studentSkillCreateSchema,
 } from './student-skills/dto/student-skill.dto.js';
+import { FileInterceptor } from '@nestjs/platform-express';
 
 @Controller('students/')
 export class StudentController {
@@ -21,7 +34,11 @@ export class StudentController {
     ) {}
 
     @Patch(':id/profile')
-    async updateProfile(@Param('id') userId: number, @Body({ schema: studentProfileUpdateSchema }) data: StudentProfileUpdateDto) {
+    async updateProfile(
+        @Param('id') userId: number,
+        @Body({ schema: studentProfileUpdateSchema })
+        data: StudentProfileUpdateDto,
+    ) {
         return await this.profileService.updateStudentProfile(userId, data);
     }
 
@@ -51,5 +68,20 @@ export class StudentController {
         @Param('skillId') skillId: number,
     ) {
         return this.studentSkillsService.delete(studentId, skillId);
+    }
+
+    @Post('verify/identity')
+    @UseInterceptors(
+        FileInterceptor('files', {
+            limits: {
+                files: 3,
+                fileSize: 5 * 1024 * 1024,
+            },
+        }),
+    )
+    uploadFile(@UploadedFiles() files: Express.Multer.File[]) {
+        files.forEach((file) => {
+            
+        });
     }
 }

@@ -10,7 +10,7 @@ CREATE TABLE
         updated_at TIMESTAMPTZ DEFAULT NOW ()
     );
 
-CREATE TYPE user_role AS ENUM ('particular', 'student', 'admin');
+CREATE TYPE user_role AS ENUM ('client', 'student', 'admin');
 
 CREATE TABLE
     users (
@@ -20,18 +20,18 @@ CREATE TABLE
         email VARCHAR(255) UNIQUE NOT NULL,
         email_verified_at TIMESTAMPTZ,
         password_hash VARCHAR(255) NOT NULL,
-        role user_role NOT NULL DEFAULT 'particular',
+        role user_role NOT NULL DEFAULT 'client',
         phone VARCHAR(13),
         phone_verified_at TIMESTAMPTZ,
         avatar_key TEXT,
-        city VARCHAR(100) NOT NULL,
-        postal_code VARCHAR(10) NOT NULL,
+        city VARCHAR(100),
+        postal_code VARCHAR(10),
+        provider VARCHAR(20) DEFAULT NULL,
+        user_provider_id VARCHAR(100) DEFAULT NULL,
+        author_id INTEGER NOT NULL REFERENCES users (id) ON DELETE RESTRICT,
         created_at TIMESTAMPTZ DEFAULT NOW (),
         updated_at TIMESTAMPTZ DEFAULT NOW ()
     );
-
-alter table missions
-add column author_id INTEGER NOT NULL REFERENCES users (id) ON DELETE RESTRICT;
 
 CREATE TABLE
     student_profiles (
@@ -82,4 +82,45 @@ CREATE TABLE
         created_at TIMESTAMPTZ DEFAULT NOW (),
         CHECK (reviewer_id <> reviewed_id),
         UNIQUE (mission_id, reviewer_id, reviewed_id)
+    );
+
+-- verification status type
+CREATE TYPE verification_status AS ENUM (
+    'PENDING', -- Documents reçus, job à exécuter --
+    'PROCESSING', -- OCR et contrôles en cours --
+    'AUTO_CHECK_PASSED', -- Contrôles automatiques satisfaits
+    'MANUAL_REVIEW', -- Intervention humaine nécessaire
+    'RESUBMISSION_REQUIRED', -- Nouveaux documents demandés
+    'VERIFIED', -- Vérification approuvée au niveau défini --
+    'REJECTED', -- Demande refusée avec motif --
+    'TECHNICAL_ERROR' -- Échec technique à reprendre --
+);
+
+-- validation identity student --
+CREATE TABLE
+    student_verifications (
+        id SERIAL PRIMARY KEY,
+        user_id BIGINT NOT NULL REFERENCES users (id),
+        status verification_status NOT NULL DEFAULT 'PENDING',
+        decision_reason VARCHAR(100),
+        attempts INTEGER NOT NULL DEFAULT 0,
+        processed_at TIMESTAMPTZ,
+        expires_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW (),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW ()
+    );
+
+-- -- student documents -- --
+-- type of document --
+CREATE TYPE verification_document_type AS ENUM ('IDENTITY_DOCUMENT', 'SCHOOL_CERTIFICATE');
+
+CREATE TABLE
+    verification_documents (
+        id SERIAL PRIMARY KEY,
+        verification_id BIGINT NOT NULL REFERENCES student_verifications (id),
+        document_type verification_document_type NOT NULL,
+        object_key TEXT NOT NULL,
+        file_extension VARCHAR(10) NOT NULL CHECK (file_extension IN ('pdf', 'jpg', 'jpeg', 'png')),
+        deleted_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW ()
     );
