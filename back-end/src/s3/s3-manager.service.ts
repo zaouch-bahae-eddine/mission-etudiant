@@ -15,7 +15,9 @@ export class s3ManagerService {
     constructor(private readonly configService: ConfigService) {}
 
     private get s3Client(): S3Client {
+        const endpoint = this.configService.get<string>('AWS_ENDPOINT_URL_S3')?.trim();
         return (this.client ??= new S3Client({
+            ...(endpoint && { endpoint, forcePathStyle: true }),
             region: this.configService.getOrThrow<string>('AWS_REGION'),
             credentials: {
                 accessKeyId:

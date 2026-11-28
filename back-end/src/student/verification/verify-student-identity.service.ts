@@ -1,4 +1,5 @@
 import { Injectable, type OnApplicationShutdown } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { parse, type FieldRecords } from 'mrz';
 import { s3ManagerService } from '../../s3/s3-manager.service.js';
 import { UsersService } from '../../users/users.service.js';
@@ -21,12 +22,18 @@ export class VerifyStudentIdentity implements OnApplicationShutdown {
         private readonly verificationdocument: VerificationDocumentRepository,
         private readonly storage: s3ManagerService,
         private readonly users: UsersService,
+        private readonly config: ConfigService,
     ) {}
 
+    /**
+     * Traite une demande en attente et renvoie son statut.
+     * Renvoie null si aucune demande ne correspond à l’identifiant.
+     */
     async verify(
         studentVerificationId: number,
     ): Promise<VerificationStatus | null> {
         // 1. recupére les verification document de studentVerificationId s'il est en status pending
+        // La mise à jour conditionnelle réserve la demande à un seul appel et incrémente le compteur de tentatives.
         const verification = await this.studentVerificationRepo.claim(
             studentVerificationId,
         );
@@ -38,6 +45,7 @@ export class VerifyStudentIdentity implements OnApplicationShutdown {
                 previous?.status === 'VERIFIED' ||
                 previous?.status === 'REJECTED'
             ) {
+                // Un nouvel appel reprend le nettoyage interrompu sans relancer l’OCR.
                 await this.cleanUp(
                     await this.verificationdocument.findActiveByVerificationId(
                         studentVerificationId,
@@ -45,6 +53,13 @@ export class VerifyStudentIdentity implements OnApplicationShutdown {
                 );
             }
             return previous?.status ?? null;
+        }
+
+        if (this.config.get<string>('STUDENT_MRZ_ENABLED') !== 'true') {
+            return this.recordDecision(studentVerificationId, {
+                status: 'MANUAL_REVIEW',
+                reason: 'Vérification manuelle des justificatifs requise',
+            });
         }
 
         let documents: VerificationDocument[];
@@ -58,12 +73,14 @@ export class VerifyStudentIdentity implements OnApplicationShutdown {
             if (!user) throw new Error('Missing verification user');
             decision = await this.review(documents, user, new Date());
         } catch {
+            // Un échec de lecture est une erreur technique. Les pièces restent disponibles pour une reprise.
             return this.recordDecision(studentVerificationId, {
                 status: 'TECHNICAL_ERROR',
                 reason: 'Erreur de lecture des documents',
             });
         }
 
+        // Enregistre la décision avant de supprimer les pièces pour permettre une reprise du nettoyage.
         await this.recordDecision(studentVerificationId, decision);
         if (decision.status === 'VERIFIED' || decision.status === 'REJECTED') {
             await this.cleanUp(documents);
@@ -99,6 +116,7 @@ export class VerifyStudentIdentity implements OnApplicationShutdown {
             };
         }
 
+        // Plusieurs photos peuvent représenter le recto et le verso. Une seule peut contenir la MRZ.
         const identities: FieldRecords[] = [];
         for (const image of images) {
             const fields = readMrz(await this.readText(image));
@@ -150,6 +168,8 @@ export class VerifyStudentIdentity implements OnApplicationShutdown {
                 certificate.firstName,
             ) &&
             namesAgree(user.lastName, identity.lastName, certificate.lastName);
+        // Le compte ne stocke que les noms. La date de naissance et le sexe sont comparés
+        // à la MRZ si le certificat contient ces champs. Un champ présent mais illisible déclenche une revue.
         const birthMatches =
             identity.birthDate &&
             (certificate.birthDate === undefined ||
@@ -180,6 +200,7 @@ export class VerifyStudentIdentity implements OnApplicationShutdown {
 
     private async readText(document: VerificationDocument): Promise<string> {
         const bytes = await this.storage.downloadFile(document.objectKey);
+        // Initialise Scribe au premier usage et partage son moteur entre les lectures.
         const scribe = await (this.ocr ??= import('scribe.js-ocr').then(
             ({ default: api }) => api,
         ));
@@ -189,6 +210,7 @@ export class VerifyStudentIdentity implements OnApplicationShutdown {
                 : { imageFiles: [bytes] };
         const page = await scribe.openDocument(input);
         try {
+            // Le contrôle porte sur le rendu des pages. Les couches de texte du PDF sont ignorées.
             await page.recognize({
                 langs: ['fra', 'eng'],
                 ocrPages: 'all',
@@ -216,18 +238,22 @@ export class VerifyStudentIdentity implements OnApplicationShutdown {
 
     private async cleanUp(documents: VerificationDocument[]): Promise<void> {
         for (const document of documents) {
+            // Renseigne deleted_at après la suppression S3. En cas d’échec S3, la pièce reste à traiter.
             await this.storage.deleteFile(document.objectKey);
             await this.verificationdocument.delete({ id: document.id });
         }
     }
 
     async onApplicationShutdown(): Promise<void> {
+        // Libère les workers OCR si le moteur a été chargé pendant l’exécution.
         const scribe = await this.ocr?.catch(() => undefined);
         await scribe?.terminate();
     }
 }
 
 function readMrz(text: string): FieldRecords | undefined {
+    // Repère des lignes consécutives aux dimensions des formats MRZ pris en charge.
+    // La bibliothèque valide ensuite le contenu et les chiffres de contrôle.
     const lines = text
         .toUpperCase()
         .split(/\r?\n/)
@@ -269,6 +295,7 @@ function validDate(
     month: number,
     day: number,
 ): string | undefined {
+    // Vérifie que JavaScript n’a pas reporté une date impossible au mois suivant.
     const value = [
         String(year).padStart(4, '0'),
         String(month).padStart(2, '0'),
@@ -284,6 +311,7 @@ function mrzExpiration(
     value: string | null | undefined,
     now: Date,
 ): string | undefined {
+    // La MRZ encode l’année sur deux chiffres. On retient l’année la plus proche de l’année en cours.
     if (!value || !/^\d{6}$/.test(value)) return;
     const year = now.getUTCFullYear();
     let expirationYear = year - (year % 100) + Number(value.slice(0, 2));
@@ -297,6 +325,7 @@ function mrzExpiration(
 }
 
 function threeMonthsAgo(now: Date): string {
+    // Soustrait trois mois calendaires et ramène le jour au dernier du mois cible si nécessaire.
     const cutoff = new Date(
         Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 3, 1),
     );
@@ -346,6 +375,7 @@ function withoutAccents(value: string): string {
 }
 
 function readCertificate(text: string) {
+    // Repère les libellés du certificat français et écarte les dates de délivrance ambiguës.
     const normalized = withoutAccents(text);
     const lines = normalized.split(/\r?\n/).map((line) => line.trim());
     const issueDates = new Set(
@@ -397,6 +427,7 @@ function namesAgree(
     identity?: string | null,
     certificate?: string,
 ): boolean {
+    // Compare le compte et les deux pièces deux à deux après normalisation des accents et séparateurs.
     if (!identity || !certificate) return false;
     const names = [account, identity, certificate].map((name) =>
         withoutAccents(name).replace(/[^\p{L}]/gu, ''),
@@ -411,6 +442,7 @@ function namesAgree(
 }
 
 function withinTwoEdits(left: string, right: string): boolean {
+    // Calcule la distance de Levenshtein en comptant les insertions, suppressions et substitutions.
     if (Math.abs(left.length - right.length) > 2) return false;
     let previous = Array.from(
         { length: right.length + 1 },

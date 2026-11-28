@@ -17,10 +17,13 @@ import { VerificationDocumentRepository } from './verification/verification-docu
 import { VerifyStudentIdentity } from './verification/verify-student-identity.service.js';
 import { s3ManagerService } from '../s3/s3-manager.service.js';
 import { UsersModule } from '../users/users.module.js';
+import { AuthModule } from '../auth/auth.module.js';
+import { FileManagerService } from '../file/file-manager.service.js';
 
 @Module({
     imports: [
         ConfigModule,
+        AuthModule,
         UsersModule,
         SequelizeModule.forFeature([
             StudentProfile,
@@ -32,6 +35,7 @@ import { UsersModule } from '../users/users.module.js';
         ]),
     ],
     providers: [
+        FileManagerService,
         VerifyStudentIdentity,
         s3ManagerService,
         StudentVerificationRepository,

@@ -1,5 +1,4 @@
 import { forwardRef, Module } from '@nestjs/common';
-import { StudentModule } from '../student/student.module.js';
 import { UsersModule } from '../users/users.module.js';
 import { AuthController } from './auth.controller.js';
 import { JwtModule } from '@nestjs/jwt';
@@ -11,7 +10,6 @@ import { GoogleAuthService } from './google-auth.service.js';
 @Module({
     imports: [
         ConfigModule,
-        StudentModule,
         forwardRef(() => UsersModule),
         JwtModule.registerAsync({
             imports: [ConfigModule],

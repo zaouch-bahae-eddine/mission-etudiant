@@ -1,15 +1,3 @@
-CREATE TABLE
-    missions (
-        id SERIAL PRIMARY KEY,
-        title VARCHAR(255) NOT NULL,
-        description TEXT NOT NULL,
-        datetime TIMESTAMPTZ NOT NULL,
-        price NUMERIC(10, 2) NOT NULL CHECK (price >= 0),
-        location VARCHAR(255) NOT NULL,
-        created_at TIMESTAMPTZ DEFAULT NOW (),
-        updated_at TIMESTAMPTZ DEFAULT NOW ()
-    );
-
 CREATE TYPE user_role AS ENUM ('client', 'student', 'admin');
 
 CREATE TABLE
@@ -28,6 +16,18 @@ CREATE TABLE
         postal_code VARCHAR(10),
         provider VARCHAR(20) DEFAULT NULL,
         user_provider_id VARCHAR(100) DEFAULT NULL,
+        created_at TIMESTAMPTZ DEFAULT NOW (),
+        updated_at TIMESTAMPTZ DEFAULT NOW ()
+    );
+
+CREATE TABLE
+    missions (
+        id SERIAL PRIMARY KEY,
+        title VARCHAR(255) NOT NULL,
+        description TEXT NOT NULL,
+        datetime TIMESTAMPTZ NOT NULL,
+        price NUMERIC(10, 2) NOT NULL CHECK (price >= 0),
+        location VARCHAR(255) NOT NULL,
         author_id INTEGER NOT NULL REFERENCES users (id) ON DELETE RESTRICT,
         created_at TIMESTAMPTZ DEFAULT NOW (),
         updated_at TIMESTAMPTZ DEFAULT NOW ()
@@ -86,14 +86,22 @@ CREATE TABLE
 
 -- verification status type
 CREATE TYPE verification_status AS ENUM (
-    'PENDING', -- Documents reçus, job à exécuter --
-    'PROCESSING', -- OCR et contrôles en cours --
-    'AUTO_CHECK_PASSED', -- Contrôles automatiques satisfaits
-    'MANUAL_REVIEW', -- Intervention humaine nécessaire
-    'RESUBMISSION_REQUIRED', -- Nouveaux documents demandés
-    'VERIFIED', -- Vérification approuvée au niveau défini --
-    'REJECTED', -- Demande refusée avec motif --
-    'TECHNICAL_ERROR' -- Échec technique à reprendre --
+    -- Documents reçus, job à exécuter --
+    'PENDING', 
+    -- L’OCR et les contrôles automatiques sont en cours.
+    'PROCESSING',
+    -- Les contrôles automatiques sont terminés et satisfaits.
+    'AUTO_CHECK_PASSED',
+     -- Intervention humaine nécessaire
+    'MANUAL_REVIEW',
+     -- Nouveaux documents demandés
+    'RESUBMISSION_REQUIRED',
+    -- Vérification approuvée au niveau défini --
+    'VERIFIED', 
+     -- Demande refusée avec motif --
+    'REJECTED',
+     -- Échec technique à reprendre --
+    'TECHNICAL_ERROR'
 );
 
 -- validation identity student --
