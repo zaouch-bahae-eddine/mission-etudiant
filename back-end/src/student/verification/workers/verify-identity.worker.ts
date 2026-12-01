@@ -6,7 +6,7 @@ import { StudentVerificationRepository } from '../student-verification.repositor
 import { VERIFY_IDENTITY_QUEUE } from '../student-verification.module.js';
 
 // Scribe has process-wide OCR state and is terminated after each read.
-@Processor(VERIFY_IDENTITY_QUEUE, { concurrency: 1 })
+@Processor(VERIFY_IDENTITY_QUEUE, { concurrency: 5 })
 export class VerifyIdentityWorker extends WorkerHost {
     constructor(
         private readonly verificationService: VerifyStudentIdentityService,
@@ -18,7 +18,6 @@ export class VerifyIdentityWorker extends WorkerHost {
     async process(job: Job) {
         const { verificationId } = job.data;
 
-        
         // lance un VerifyStudentIdentity
         let processingFailed = false;
         try {
@@ -29,7 +28,8 @@ export class VerifyIdentityWorker extends WorkerHost {
         }
 
         // return un object des success; si non le message erreur
-        const verification = await this.studentVerificationsRepository.findById(verificationId);
+        const verification =
+            await this.studentVerificationsRepository.findById(verificationId);
         if (!verification)
             throw new InternalServerErrorException(
                 'Demande de vérification introuvable',
