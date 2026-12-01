@@ -1,5 +1,6 @@
 ﻿<script setup lang="ts">
-import { ref } from "vue";
+import { computed, ref } from "vue";
+import { RouterLink, useRoute, useRouter } from "vue-router";
 import Button from "primevue/button";
 import Card from "primevue/card";
 import InputText from "primevue/inputtext";
@@ -9,12 +10,19 @@ import GoogleSignIn from "./GoogleSignIn.vue";
 import { useSessionStore } from "./stores/session";
 
 const sessionStore = useSessionStore();
+const route = useRoute();
+const router = useRouter();
+const verificationDestination = computed(() => {
+  const redirect = route.query.redirect;
+  return redirect === "student-verification" || redirect === "profile" ? redirect : null;
+});
 const email = ref("");
 const password = ref("");
 const loading = ref(false);
 const error = ref("");
 
 async function authenticate(login: () => Promise<void>) {
+  const destination = verificationDestination.value ?? "home";
   if (loading.value) return;
 
   loading.value = true;
@@ -22,6 +30,7 @@ async function authenticate(login: () => Promise<void>) {
   try {
     await login();
     password.value = "";
+    await router.replace({ name: destination });
   } catch (failure) {
     error.value = failure instanceof Error && !(failure instanceof TypeError || failure instanceof SyntaxError)
       ? failure.message
@@ -35,8 +44,14 @@ function submit() {
   return authenticate(() => sessionStore.login(email.value.trim(), password.value));
 }
 
-function submitGoogle(token: string, role: "student" | "particular") {
-  return authenticate(() => sessionStore.loginWithGoogle(token, role));
+function submitGoogle(token: string) {
+  return authenticate(() => sessionStore.loginWithGoogle(token));
+}
+
+function signOut() {
+  sessionStore.signOut();
+  error.value = "";
+  password.value = "";
 }
 </script>
 
@@ -52,9 +67,17 @@ function submitGoogle(token: string, role: "student" | "particular") {
           <h1>Connexion</h1>
         </template>
         <template #content>
-          <Message v-if="sessionStore.session" severity="success">
-            Vous êtes connecté.
-          </Message>
+          <div v-if="sessionStore.session" class="grid justify-items-start gap-4">
+            <Message severity="success">
+              Vous êtes connecté.
+            </Message>
+            <Button
+              :as="RouterLink"
+              :pt="{ root: { to: { name: 'profile' } } }"
+              label="Mon profil"
+            />
+            <Button label="Changer de compte" outlined :pt="{ root: { onClick: signOut } }" />
+          </div>
           <form v-else class="grid gap-5" @submit.prevent="submit">
             <div class="grid gap-2">
               <label for="login-email" class="font-medium">Adresse e-mail</label>
@@ -73,7 +96,7 @@ function submitGoogle(token: string, role: "student" | "particular") {
             </div>
             <GoogleSignIn :disabled="loading" @credential="submitGoogle" />
             <Message v-if="error" severity="error" role="alert">{{ error }}</Message>
-            <Button type="submit" label="Se connecter" :loading="loading" fluid />
+            <Button :pt="{ root: { type: 'submit' } }" label="Se connecter" :loading="loading" fluid />
           </form>
         </template>
       </Card>

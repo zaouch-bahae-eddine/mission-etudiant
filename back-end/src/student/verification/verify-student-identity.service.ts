@@ -1,5 +1,6 @@
 import { Injectable, type OnApplicationShutdown } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { createCanvas, loadImage } from '@scribe.js/canvas';
 import { parse, type FieldRecords } from 'mrz';
 import { s3ManagerService } from '../../s3/s3-manager.service.js';
 import { UsersService } from '../../users/users.service.js';
@@ -7,6 +8,7 @@ import { type VerificationDocument } from './verification-document.model.js';
 import { type VerificationStatus } from './student-verification.model.js';
 import { StudentVerificationRepository } from './student-verification.repository.js';
 import { VerificationDocumentRepository } from './verification-document.repository.js';
+import scribe from 'scribe.js-ocr';
 
 type Decision = {
     status: 'VERIFIED' | 'REJECTED' | 'MANUAL_REVIEW' | 'TECHNICAL_ERROR';
@@ -119,7 +121,15 @@ export class VerifyStudentIdentity implements OnApplicationShutdown {
         // Plusieurs photos peuvent représenter le recto et le verso. Une seule peut contenir la MRZ.
         const identities: FieldRecords[] = [];
         for (const image of images) {
-            const fields = readMrz(await this.readText(image));
+            const bytes = await this.storage.downloadFile(image.objectKey);
+            const fields =
+                readMrz(await this.readText(bytes, image.fileExtension)) ??
+                readMrz(
+                    await this.readText(
+                        await preprocessIdentityImage(bytes),
+                        'png',
+                    ),
+                );
             if (fields) identities.push(fields);
         }
         const [identity] = identities;
@@ -136,7 +146,7 @@ export class VerifyStudentIdentity implements OnApplicationShutdown {
         ) {
             return {
                 status: 'MANUAL_REVIEW',
-                reason: 'Documents d’identité différents',
+                reason: 'Documents d\'identité différents',
             };
         }
         const expiration = mrzExpiration(identity.expirationDate, now);
@@ -149,7 +159,10 @@ export class VerifyStudentIdentity implements OnApplicationShutdown {
         // info a sortire {etablisement, dateCertificat, firstName, lastName}
         // date certif dois pas depacé une ancienté de 3 mois de la date du jour acctuel
         const certificate = readCertificate(
-            await this.readText(certificates[0]),
+            await this.readText(
+                await this.storage.downloadFile(certificates[0].objectKey),
+                'pdf',
+            ),
         );
         if (certificate.date && certificate.date < threeMonthsAgo(now)) {
             return {
@@ -198,21 +211,20 @@ export class VerifyStudentIdentity implements OnApplicationShutdown {
         return { status: 'VERIFIED', reason: null };
     }
 
-    private async readText(document: VerificationDocument): Promise<string> {
-        const bytes = await this.storage.downloadFile(document.objectKey);
+    private async readText(
+        bytes: ArrayBuffer,
+        fileExtension: string,
+    ): Promise<string> {
         // Initialise Scribe au premier usage et partage son moteur entre les lectures.
-        const scribe = await (this.ocr ??= import('scribe.js-ocr').then(
-            ({ default: api }) => api,
-        ));
         const input =
-            document.fileExtension === 'pdf'
+            fileExtension === 'pdf'
                 ? { pdfFiles: [bytes] }
                 : { imageFiles: [bytes] };
         const page = await scribe.openDocument(input);
         try {
             // Le contrôle porte sur le rendu des pages. Les couches de texte du PDF sont ignorées.
             await page.recognize({
-                langs: ['fra', 'eng'],
+                langs: ['eng'],
                 ocrPages: 'all',
                 usePDFText: {
                     native: { main: false, supp: false },
@@ -221,7 +233,7 @@ export class VerifyStudentIdentity implements OnApplicationShutdown {
             });
             return await page.exportData('txt');
         } finally {
-            await page.close();
+            await scribe.terminate();
         }
     }
 
@@ -249,6 +261,21 @@ export class VerifyStudentIdentity implements OnApplicationShutdown {
         const scribe = await this.ocr?.catch(() => undefined);
         await scribe?.terminate();
     }
+}
+
+async function preprocessIdentityImage(bytes: ArrayBuffer): Promise<ArrayBuffer> {
+    const image = await loadImage(Buffer.from(bytes));
+    const scale = Math.min(2, 1600 / Math.max(image.width, image.height));
+    const width = Math.max(1, Math.round(image.width * scale));
+    const height = Math.max(1, Math.round(image.height * scale));
+    const margin = 12;
+    const canvas = createCanvas(width + 2 * margin, height + 2 * margin);
+    const context = canvas.getContext('2d');
+    context.fillStyle = '#fff';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.filter = 'grayscale(100%) contrast(125%)';
+    context.drawImage(image, margin, margin, width, height);
+    return Uint8Array.from(canvas.toBuffer('image/png')).buffer;
 }
 
 function readMrz(text: string): FieldRecords | undefined {

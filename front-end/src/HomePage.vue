@@ -3,6 +3,9 @@ import { RouterLink } from "vue-router";
 import Button from "primevue/button";
 import Card from "primevue/card";
 import Tag from "primevue/tag";
+import { useSessionStore } from "./stores/session";
+
+const sessionStore = useSessionStore();
 const examples = [
   {
     category: "Événementiel",
@@ -48,17 +51,9 @@ const examples = [
         >
           <Button
             :as="RouterLink"
-            :to="{ name: 'login', param: { role: 'particular'} }"
-            label="Je suis un particulier"
+            :pt="{ root: { to: { name: sessionStore.session ? 'profile' : 'login' } } }"
+            :label="sessionStore.session ? 'Mon profil' : 'Se connecter'"
             size="small"
-            outlined
-          />
-          <Button
-            :as="RouterLink"
-            :to="{ name: 'login', param:{role: 'student'} }"
-            label="Je suis Etudiant"
-            size="small"
-            outlined
           />
         </nav>
       </div>
@@ -83,12 +78,12 @@ const examples = [
           <div class="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
             <Button
               as="a"
-              href="#missions"
+              :pt="{ root: { href: '#missions' } }"
               label="Etudiant"
             />
             <Button
               as="a"
-              href="#particulier"
+              :pt="{ root: { href: '#particulier' } }"
               label="Particulier"
               outlined
             />
