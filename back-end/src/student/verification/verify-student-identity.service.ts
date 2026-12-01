@@ -16,7 +16,7 @@ type Decision = {
 };
 
 @Injectable()
-export class VerifyStudentIdentity implements OnApplicationShutdown {
+export class VerifyStudentIdentityService implements OnApplicationShutdown {
     private ocr?: Promise<(typeof import('scribe.js-ocr'))['default']>;
 
     constructor(

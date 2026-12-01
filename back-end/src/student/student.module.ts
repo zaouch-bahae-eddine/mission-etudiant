@@ -10,12 +10,7 @@ import { SkillService } from './skills/skill.service.js';
 import { StudentSkill } from './student-skills/student-skill.model.js';
 import { StudentSkillService } from './student-skills/student-skill.service.js';
 import { StudentController } from './student.controller.js';
-import { StudentVerification } from './verification/student-verification.model.js';
-import { VerificationDocument } from './verification/verification-document.model.js';
-import { StudentVerificationRepository } from './verification/student-verification.repository.js';
-import { VerificationDocumentRepository } from './verification/verification-document.repository.js';
-import { VerifyStudentIdentity } from './verification/verify-student-identity.service.js';
-import { s3ManagerService } from '../s3/s3-manager.service.js';
+import { StudentVerificationModule } from './verification/student-verification.module.js';
 import { UsersModule } from '../users/users.module.js';
 import { AuthModule } from '../auth/auth.module.js';
 import { FileManagerService } from '../file/file-manager.service.js';
@@ -30,25 +25,19 @@ import { FileManagerService } from '../file/file-manager.service.js';
             StudentAvailability,
             Skill,
             StudentSkill,
-            StudentVerification,
-            VerificationDocument,
         ]),
+
+        StudentVerificationModule,
     ],
     providers: [
         FileManagerService,
-        VerifyStudentIdentity,
-        s3ManagerService,
-        StudentVerificationRepository,
-        VerificationDocumentRepository,
         StudentProfileService,
         StudentAvailabilityService,
         SkillService,
         StudentSkillService,
     ],
     exports: [
-        VerifyStudentIdentity,
-        StudentVerificationRepository,
-        VerificationDocumentRepository,
+        StudentVerificationModule,
         StudentProfileService,
         StudentAvailabilityService,
         SkillService,

@@ -40,6 +40,17 @@ services:
     volumes:
       - redis_data:/data
 
+  bull-board:
+    image: ghcr.io/felixmosh/bull-board:latest
+    command: ["--redis", "redis://redis:6379"]
+    ports:
+        - "127.0.0.1:3001:3000"
+    environment:
+      BULL_BOARD_USER: ${BULL_BOARD_USER}
+      BULL_BOARD_PASSWORD: ${BULL_BOARD_PASSWORD}
+    depends_on:
+        - redis
+
 volumes:
   postgres_data:
   rustfs_data:

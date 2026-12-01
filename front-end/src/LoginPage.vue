@@ -71,11 +71,7 @@ function signOut() {
             <Message severity="success">
               Vous êtes connecté.
             </Message>
-            <Button
-              :as="RouterLink"
-              :pt="{ root: { to: { name: 'profile' } } }"
-              label="Mon profil"
-            />
+            <Button :as="RouterLink" :pt="{ root: { to: { name: 'profile' } } }" label="Mon profil" />
             <Button label="Changer de compte" outlined :pt="{ root: { onClick: signOut } }" />
           </div>
           <form v-else class="grid gap-5" @submit.prevent="submit">
@@ -85,14 +81,9 @@ function signOut() {
             </div>
             <div class="grid gap-2">
               <label for="login-password" class="font-medium">Mot de passe</label>
-              <Password
-                v-model="password"
-                input-id="login-password"
-                :input-props="{ autocomplete: 'current-password', required: true }"
-                :feedback="false"
-                toggle-mask
-                fluid
-              />
+              <Password v-model="password" input-id="login-password"
+                :input-props="{ autocomplete: 'current-password', required: true }" :feedback="false" toggle-mask
+                fluid />
             </div>
             <GoogleSignIn :disabled="loading" @credential="submitGoogle" />
             <Message v-if="error" severity="error" role="alert">{{ error }}</Message>

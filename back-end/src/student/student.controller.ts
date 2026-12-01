@@ -41,8 +41,11 @@ import { type User } from '../users/user.model.js';
 import { s3ManagerService } from '../s3/s3-manager.service.js';
 import { StudentVerificationRepository } from './verification/student-verification.repository.js';
 import { VerificationDocumentRepository } from './verification/verification-document.repository.js';
-import { VerifyStudentIdentity } from './verification/verify-student-identity.service.js';
+
 import { type VerificationStatus } from './verification/student-verification.model.js';
+import { Queue } from 'bullmq';
+import { InjectQueue } from '@nestjs/bullmq';
+import { VERIFY_IDENTITY_QUEUE } from './verification/student-verification.module.js';
 
 @Controller('students/')
 export class StudentController {
@@ -54,10 +57,11 @@ export class StudentController {
         private readonly studentSkillsService: StudentSkillService,
         private readonly fileManagerService: FileManagerService,
         private readonly storage: s3ManagerService,
-        private readonly verifications: StudentVerificationRepository,
+        private readonly verificationsRepository: StudentVerificationRepository,
         private readonly verificationDocuments: VerificationDocumentRepository,
-        private readonly identityVerifier: VerifyStudentIdentity,
         private readonly sequelize: Sequelize,
+        @InjectQueue(VERIFY_IDENTITY_QUEUE)
+        private readonly queue: Queue,
     ) {}
 
     @Patch(':id/profile')
@@ -111,12 +115,7 @@ export class StudentController {
     async verifyIdentity(
         @CurrentUser() student: User | null,
         @UploadedFiles() files: Express.Multer.File[] | undefined,
-    ): Promise<{
-        verificationId: number;
-        status: VerificationStatus;
-        success: boolean;
-        message: string | null;
-    }> {
+    ): Promise<{ verificationId: number; status: 'PENDING'; message: null }> {
         if (!student) throw new UnauthorizedException();
         if (student.role !== UserRole.STUDENT) throw new ForbiddenException();
         if (!files || files.length < 2 || files.length > 3) {
@@ -172,7 +171,7 @@ export class StudentController {
             }
             verificationId = await this.sequelize.transaction(
                 async (transaction) => {
-                    const verification = await this.verifications.create(
+                    const verification = await this.verificationsRepository.create(
                         { userId: student.id, status: 'PENDING' },
                         transaction,
                     );
@@ -203,36 +202,12 @@ export class StudentController {
                 );
             }
             throw new InternalServerErrorException(
-                'Impossible d’enregistrer la demande de vérification',
+                'Impossible d\'enregistrer la demande de vérification',
             );
         }
 
-        // lance un VerifyStudentIdentity
-        let processingFailed = false;
-        try {
-            await this.identityVerifier.verify(verificationId);
-        } catch {
-            processingFailed = true;
-            this.logger.error(
-                `Échec du traitement de la demande de vérification ${verificationId}`,
-            );
-        }
+        await this.queue.add(VERIFY_IDENTITY_QUEUE, { verificationId });
 
-        // return un object des success; si non le message erreur
-        const verification = await this.verifications.findById(verificationId);
-        if (!verification)
-            throw new InternalServerErrorException(
-                'Demande de vérification introuvable',
-            );
-        return {
-            verificationId,
-            status: verification.status,
-            success: verification.status === 'VERIFIED',
-            message:
-                verification.decisionReason ??
-                (processingFailed && verification.status !== 'VERIFIED'
-                    ? 'Le traitement de la demande a été interrompu'
-                    : null),
-        };
+        return { verificationId, status: 'PENDING', message: null };
     }
 }
