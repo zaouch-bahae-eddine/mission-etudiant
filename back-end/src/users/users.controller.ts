@@ -5,6 +5,7 @@ import {
     Get,
     HttpException,
     HttpStatus,
+    UnauthorizedException,
     Param,
     Patch,
     Post,
@@ -33,6 +34,17 @@ import { UserRole } from './enums/user-role.enum.js';
 @Roles([UserRole.CLIENT, UserRole.STUDENT])
 export class UsersController {
     constructor(private readonly usersService: UsersService) {}
+
+    @Get('me')
+    @Roles([UserRole.CLIENT, UserRole.STUDENT])
+    getProfile(@CurrentUser() user: User | null) {
+        if (!user) throw new UnauthorizedException();
+        return {
+            firstName: user.firstName,
+            lastName: user.lastName,
+            email: user.email,
+        };
+    }
 
     @Get()
     async getAllUsers(

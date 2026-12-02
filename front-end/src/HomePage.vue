@@ -1,147 +1,411 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { RouterLink } from "vue-router";
-import Button from "primevue/button";
-import Card from "primevue/card";
-import Tag from "primevue/tag";
+import heroImage from "./assets/mission-etudiant-hero.webp";
+import { useSessionStore } from "./stores/session";
+
+const sessionStore = useSessionStore();
 const examples = [
   {
     category: "Événementiel",
     title: "Accueil du public",
     description:
-      "Orienter les visiteurs et renseigner les participants lors d'un événement.",
+      "Accueillir les visiteurs et les orienter pendant un événement.",
+    icon: "🎟️",
+    color: "lavender",
   },
   {
     category: "Commerce",
     title: "Renfort en boutique",
     description:
-      "Accueillir les clients et aider l'équipe à préparer le magasin.",
+      "Renseigner les clients et épauler l’équipe pendant les périodes chargées.",
+    icon: "🛍️",
+    color: "peach",
   },
   {
     category: "Soutien scolaire",
     title: "Aide aux devoirs",
-    description:
-      "Accompagner un élève dans ses révisions et l'aider à s'organiser.",
+    description: "Aider un élève à réviser et à trouver sa méthode de travail.",
+    icon: "📚",
+    color: "green",
   },
 ];
 </script>
 
 <template>
-  <div class="min-h-screen bg-violet-50/40 font-sans text-slate-900">
-    <header class="border-b border-violet-100 bg-white">
-      <div
-        class="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-x-6 gap-y-3 px-5 py-4 sm:px-8"
-      >
-        <a
-          class="inline-flex items-center gap-2.5 rounded-sm font-extrabold focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-violet-700"
-          href="#accueil"
-        >
-          <span
-            class="grid size-8 place-items-center rounded-lg bg-violet-700 text-white"
-            aria-hidden="true"
-            >↗</span
-          >
-          Mission Étudiant
+  <div id="accueil" class="home">
+    <header class="site-header">
+      <nav class="shell header-layout" aria-label="Navigation principale">
+        <a class="brand" href="#accueil">
+          <span class="brand-mark" aria-hidden="true">M</span>
+          <span>Mission Étudiant</span>
         </a>
-        <nav
-          class="flex flex-wrap items-center gap-4"
-          aria-label="Navigation principale"
+        <div class="section-links">
+          <a href="#missions">Les missions</a>
+          <a href="#particulier">Pour les particuliers</a>
+        </div>
+        <RouterLink
+          class="action account-action"
+          :to="{ name: sessionStore.session ? 'profile' : 'login' }"
         >
-          <Button
-            :as="RouterLink"
-            :to="{ name: 'login', param: { role: 'particular'} }"
-            label="Je suis un particulier"
-            size="small"
-            outlined
-          />
-          <Button
-            :as="RouterLink"
-            :to="{ name: 'login', param:{role: 'student'} }"
-            label="Je suis Etudiant"
-            size="small"
-            outlined
-          />
-        </nav>
-      </div>
+          {{ sessionStore.session ? "Mon profil" : "Se connecter" }}
+        </RouterLink>
+      </nav>
     </header>
 
-    <main id="accueil">
-      <section class="bg-violet-100" aria-labelledby="hero-title">
-        <div
-          class="mx-auto w-full max-w-6xl px-5 py-14 sm:px-8 sm:py-20 lg:py-28"
-        >
-          <h1
-            id="hero-title"
-            class="max-w-3xl text-4xl leading-tight font-extrabold tracking-tight sm:text-6xl lg:text-7xl"
-          >
-            Des missions qui s'adaptent à
-            <em class="text-violet-700 not-italic">tes études.</em>
-          </h1>
-          <p class="mt-6 mb-8 max-w-xl text-base text-slate-700 sm:text-xl">
-            Explore des idées de missions ponctuelles pour te faire de
-            l’expérience et gagner un revenu à côté des cours.
+    <main>
+      <section class="shell hero" aria-labelledby="hero-title">
+        <div class="hero-copy">
+          <h1 id="hero-title">Des missions à ton <strong>rythme.</strong></h1>
+          <p>
+            Quelques heures en boutique, à un événement ou pour aider un élève.
+            Gagne un revenu à côté des cours et découvre de nouvelles
+            expériences.
           </p>
-          <div class="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
-            <Button
-              as="a"
-              href="#missions"
-              label="Etudiant"
-            />
-            <Button
-              as="a"
-              href="#particulier"
-              label="Particulier"
-              outlined
-            />
+          <div class="hero-actions">
+            <a class="action primary-action" href="#missions"
+              >Explorer les missions</a
+            >
+            <a class="action secondary-action" href="#particulier"
+              >J’ai besoin d’aide</a
+            >
           </div>
+        </div>
+        <div class="hero-visual">
+          <img
+            :src="heroImage"
+            alt="Deux étudiants installent des livres sur le comptoir d’une librairie."
+            fetchpriority="high"
+            width="1200"
+            height="800"
+          />
+        </div>
+      </section>
+
+      <section id="missions" class="missions" aria-labelledby="missions-title">
+        <div class="shell">
+          <h2 id="missions-title">Des idées de missions</h2>
+          <ul class="mission-grid" role="list">
+            <li
+              v-for="example in examples"
+              :key="example.title"
+              class="mission-card"
+              :class="example.color"
+            >
+              <span class="mission-icon" aria-hidden="true">{{
+                example.icon
+              }}</span>
+              <p class="category">{{ example.category }}</p>
+              <h3>{{ example.title }}</h3>
+              <p>{{ example.description }}</p>
+            </li>
+          </ul>
         </div>
       </section>
 
       <section
-        id="missions"
-        class="mx-auto w-full max-w-6xl px-5 py-12 sm:px-8 lg:py-20"
-        aria-labelledby="missions-title"
-      >
-        <h2
-          id="missions-title"
-          class="mb-6 text-3xl font-extrabold tracking-tight sm:text-4xl"
-        >
-          Exemples de missions
-        </h2>
-        <ul
-          role="list"
-          class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3"
-        >
-          <li v-for="example in examples" :key="example.title">
-            <Card class="h-full">
-              <template #title>
-                <Tag :value="example.category" severity="secondary" />
-                <h3 class="mt-3 text-xl font-bold">{{ example.title }}</h3>
-              </template>
-              <template #content>
-                <p class="text-slate-700">{{ example.description }}</p>
-              </template>
-            </Card>
-          </li>
-        </ul>
-      </section>
-
-      <section
         id="particulier"
-        class="mx-auto w-full max-w-6xl px-5 pb-12 sm:px-8 lg:pb-20"
-        aria-labelledby="particulier-title"
+        class="shell help-section"
+        aria-labelledby="help-title"
       >
-        <Card>
-          <template #title>
-            <h2 id="particulier-title">Vous avez besoin d'un coup de main ?</h2>
-          </template>
-          <template #content>
-            <p>
-              Pour préparer une mission, décrivez la tâche, le lieu, les
-              horaires et la rémunération.
-            </p>
-          </template>
-        </Card>
+        <div class="help-panel">
+          <h2 id="help-title">Besoin d’un coup de main&nbsp;?</h2>
+          <p>
+            Vous organisez un événement ou cherchez de l’aide pour les devoirs
+            de votre enfant&nbsp;? Pour préparer une mission, précisez la tâche,
+            le lieu, les horaires et la rémunération.
+          </p>
+        </div>
       </section>
     </main>
+
+    <footer class="shell site-footer">
+      <a class="brand" href="#accueil">
+        <span class="brand-mark" aria-hidden="true">M</span>
+        <span>Mission Étudiant</span>
+      </a>
+      <a href="#missions">Les missions</a>
+    </footer>
   </div>
 </template>
+
+<style scoped>
+.home {
+  --ink: #201936;
+  --muted: #514a61;
+  --purple: #5836b6;
+  --paper: #fffcf6;
+  min-height: 100vh;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: "DM Sans", "Segoe UI", sans-serif;
+}
+
+.shell {
+  width: min(100% - 3rem, 76rem);
+  margin-inline: auto;
+}
+
+.site-header {
+  border-bottom: 1px solid #e8e1eb;
+}
+
+.header-layout,
+.site-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  min-height: 5rem;
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.65rem;
+  font-weight: 850;
+  letter-spacing: -0.035em;
+}
+
+.brand-mark {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 0.65rem;
+  background: var(--purple);
+  color: white;
+  font-weight: 850;
+}
+
+.section-links,
+.hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.section-links {
+  gap: clamp(1rem, 3vw, 2.5rem);
+}
+.section-links a,
+.site-footer > a:last-child {
+  color: var(--muted);
+  font-weight: 650;
+}
+.section-links a:hover,
+.site-footer a:hover {
+  color: var(--purple);
+}
+
+.action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 3rem;
+  padding: 0.65rem 1.15rem;
+  border: 1px solid transparent;
+  border-radius: 0.85rem;
+  font-weight: 750;
+  text-align: center;
+  transition:
+    background-color 0.18s ease,
+    color 0.18s ease;
+}
+
+.account-action,
+.primary-action {
+  background: var(--purple);
+  color: white;
+}
+.account-action:hover,
+.primary-action:hover {
+  background: #422489;
+}
+.secondary-action {
+  border-color: #c9bddc;
+}
+.secondary-action:hover {
+  background: #eee6fa;
+}
+
+.home a:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 4px;
+}
+
+.home a.action:focus-visible {
+  outline-color: var(--purple);
+}
+
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr);
+  align-items: center;
+  gap: clamp(2rem, 5vw, 5rem);
+  padding-block: clamp(3rem, 7vw, 6.75rem);
+}
+
+.hero h1 {
+  max-width: 12ch;
+  font-size: clamp(3.2rem, 6vw, 5.75rem);
+  font-weight: 850;
+  letter-spacing: -0.085em;
+  line-height: 0.99;
+}
+
+.hero h1 strong {
+  color: var(--purple);
+  font-weight: inherit;
+}
+
+.hero-copy > p {
+  max-width: 34ch;
+  margin-block: 1.4rem 1.75rem;
+  color: var(--muted);
+  font-size: clamp(1.05rem, 1.5vw, 1.2rem);
+  line-height: 1.6;
+}
+
+.hero-visual {
+  overflow: hidden;
+  aspect-ratio: 5 / 4;
+  border-radius: clamp(1.25rem, 3vw, 2.5rem);
+  background: #e5d7f5;
+}
+
+.hero-visual img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.missions {
+  background: #f2ecfa;
+  padding-block: clamp(2.75rem, 6vw, 5.5rem);
+}
+
+.home h2 {
+  font-size: clamp(2.1rem, 4vw, 3.65rem);
+  font-weight: 820;
+  letter-spacing: -0.065em;
+  line-height: 1.05;
+}
+
+.mission-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+  margin-top: 1.75rem;
+}
+
+.mission-card {
+  padding: clamp(1.3rem, 3vw, 2rem);
+  border: 1px solid #20193612;
+  border-radius: 1.3rem;
+}
+
+.lavender {
+  background: #faf6ff;
+}
+.peach {
+  background: #fff0e3;
+}
+.green {
+  background: #eff5dd;
+}
+
+.mission-icon {
+  display: grid;
+  place-items: center;
+  width: 3.25rem;
+  height: 3.25rem;
+  margin-bottom: 1.5rem;
+  border-radius: 0.9rem;
+  background: #ffffffb5;
+  font-size: 1.5rem;
+}
+
+.mission-card .category {
+  font-size: 0.9rem;
+  font-weight: 750;
+  color: var(--purple);
+}
+.mission-card h3 {
+  margin-block: 0.3rem 0.55rem;
+  font-size: 1.4rem;
+  font-weight: 800;
+  letter-spacing: -0.035em;
+}
+.mission-card p {
+  color: var(--muted);
+  line-height: 1.55;
+}
+
+.help-section {
+  padding-block: clamp(2.75rem, 6vw, 5.5rem);
+}
+
+.help-panel {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: center;
+  gap: 1.25rem 3rem;
+  padding: clamp(2rem, 5vw, 4rem);
+  border-radius: 1.65rem;
+  background: #29203f;
+  color: white;
+}
+
+.help-panel p {
+  max-width: 46ch;
+  color: #eee5fa;
+  font-size: 1.1rem;
+  line-height: 1.65;
+}
+.site-footer {
+  border-top: 1px solid #e8e1eb;
+}
+
+@media (max-width: 52rem) {
+  .section-links {
+    display: none;
+  }
+  .hero {
+    grid-template-columns: 1fr;
+  }
+  .hero h1 {
+    max-width: 14ch;
+  }
+  .hero-visual {
+    aspect-ratio: 16 / 10;
+  }
+  .mission-grid,
+  .help-panel {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 26rem) {
+  .shell {
+    width: calc(100% - 2rem);
+  }
+  .header-layout {
+    gap: 0.5rem;
+  }
+  .brand {
+    gap: 0.4rem;
+    font-size: 0.92rem;
+  }
+  .account-action {
+    padding-inline: 0.65rem;
+    font-size: 0.9rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .action {
+    transition: none;
+  }
+}
+</style>

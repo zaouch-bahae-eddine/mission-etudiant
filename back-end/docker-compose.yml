@@ -1,0 +1,57 @@
+services:
+  postgres:
+    image: postgres:17
+    container_name: nest-postgres
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5432:5432"
+    environment:
+      POSTGRES_USER: dev
+      POSTGRES_PASSWORD: dev123
+      POSTGRES_DB: nestjs_db
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+  rustfs:
+    image: rustfs/rustfs:latest
+    container_name: nestjs-rustfs
+    restart: unless-stopped
+    command: /data
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    environment:
+      RUSTFS_ACCESS_KEY: devadmin
+      RUSTFS_SECRET_KEY: devpassword123
+      RUSTFS_ADDRESS: ":9000"
+      RUSTFS_CONSOLE_ADDRESS: ":9001"
+      RUSTFS_CONSOLE_ENABLE: "true"
+      RUSTFS_REGION: "eu-west-3"
+    volumes:
+      - rustfs_data:/data
+
+  redis:
+    image: redis:7-alpine
+    container_name: nestjs-redis
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:6379:6379"
+    command: redis-server --appendonly yes --maxmemory-policy noeviction
+    volumes:
+      - redis_data:/data
+
+  bull-board:
+    image: ghcr.io/felixmosh/bull-board:latest
+    command: ["--redis", "redis://redis:6379"]
+    ports:
+        - "127.0.0.1:3001:3000"
+    environment:
+      BULL_BOARD_USER: ${BULL_BOARD_USER}
+      BULL_BOARD_PASSWORD: ${BULL_BOARD_PASSWORD}
+    depends_on:
+        - redis
+
+volumes:
+  postgres_data:
+  rustfs_data:
+  redis_data:

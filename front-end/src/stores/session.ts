@@ -1,7 +1,10 @@
 ﻿import { defineStore } from "pinia";
 import { shallowRef } from "vue";
 
+type AccountRole = "student" | "client";
+
 type Session = {
+  role: AccountRole;
   accessToken: string;
   refreshToken: string;
 };
@@ -28,16 +31,27 @@ export const useSessionStore = defineStore("session", () => {
       throw new Error("La réponse du service de connexion est invalide.");
     }
 
-    session.value = { accessToken: tokens.accessToken, refreshToken: tokens.refreshToken };
+    const encodedClaims = tokens.accessToken.split(".")[1];
+    const claims = encodedClaims && JSON.parse(atob(encodedClaims.replaceAll("-", "+").replaceAll("_", "/")));
+    const role = claims?.role;
+    if (role !== "student" && role !== "client") {
+      throw new Error("La réponse du service de connexion est invalide.");
+    }
+
+    session.value = { accessToken: tokens.accessToken, refreshToken: tokens.refreshToken, role };
   }
 
   function login(email: string, password: string) {
     return authenticate("login", { email, password }, "L’adresse e-mail ou le mot de passe est incorrect.");
   }
 
-  function loginWithGoogle(idToken: string, role: "student" | "particular") {
-    return authenticate("google/login", { idToken, role }, "La connexion avec Google a été refusée.");
+  function loginWithGoogle(idToken: string) {
+    return authenticate("google/login", { idToken }, "La connexion avec Google a été refusée.");
   }
 
-  return { session, login, loginWithGoogle };
+  function signOut() {
+    session.value = null;
+  }
+
+  return { session, login, loginWithGoogle, signOut };
 });

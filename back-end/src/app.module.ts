@@ -9,8 +9,9 @@ import { UsersModule } from './users/users.module.js';
 import { StudentModule } from './student/student.module.js';
 import { AuthModule } from './auth/auth.module.js';
 import { APP_PIPE } from '@nestjs/core';
-import { ConfigModule, ConfigService } from '@nestjs/config';
+import { ConfigModule } from '@nestjs/config';
 import { JwtModule } from '@nestjs/jwt';
+import { QueueModule } from './queue.module.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -25,20 +26,25 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
             serviceId: 'application',
         }),
 
-        ConfigModule.forRoot(),
+        ConfigModule.forRoot({
+            isGlobal: true,
+        }),
 
         //sequelize module for database connection
         SequelizeModule.forRoot({
             dialect: 'postgres',
-            host: 'localhost',
-            port: 5432,
-            username: 'dev',
-            password: 'dev123',
-            database: 'nestjs_db',
+            host: process.env.DB_HOST || 'localhost',
+            port: Number(process.env.DB_PORT) || 5432,
+            username: process.env.DB_USERNAME || 'dev',
+            password: process.env.DB_PASSWORD || 'dev123',
+            database: process.env.DB_DATABASE || 'nestjs_db',
             autoLoadModels: true,
             synchronize: true,
             models: [Mission],
         }),
+
+        QueueModule,
+
         AuthModule,
         MissionsModule,
         UsersModule,

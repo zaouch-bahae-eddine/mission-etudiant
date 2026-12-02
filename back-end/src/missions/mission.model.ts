@@ -39,6 +39,8 @@ export class Mission extends Model {
     @Column({
         type: DataType.INTEGER,
         allowNull: false,
+        references: { model: 'users', key: 'id' },
+        onDelete: 'RESTRICT',
     })
     declare authorId: number;
 }
