@@ -17,7 +17,6 @@ export const userSchema = z
             .string()
             .min(5, { message: 'Postal code is required' })
             .optional(),
-        avatarKey: z.string().optional(),
         userProviderId: z.string().optional(),
         provider: z.string().optional(),
     })

@@ -127,7 +127,6 @@ describe('AuthController (HTTP)', () => {
 
     it('registers a user without address fields', async () => {
         const email = 'registered-' + credentials.email;
-        const avatarKey = 'avatars/camille.png';
         const usersService = getTestingModule().get(UsersService);
 
         try {
@@ -138,13 +137,12 @@ describe('AuthController (HTTP)', () => {
                     lastName: 'Martin',
                     email,
                     password,
-                    avatarKey,
                 })
                 .expect(HttpStatus.CREATED);
 
             expect(body).toMatchObject({
                 email,
-                avatarKey,
+                avatarKey: null,
                 city: null,
                 postalCode: null,
             });

@@ -3,6 +3,8 @@ import {
     Controller,
     Delete,
     Get,
+    Header,
+    HttpCode,
     HttpException,
     HttpStatus,
     UnauthorizedException,
@@ -10,9 +12,14 @@ import {
     ParseIntPipe,
     Patch,
     Post,
+    Put,
     Query,
+    StreamableFile,
+    UploadedFile,
     UseGuards,
+    UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { UsersService } from './users.service.js';
 import {
     userSchema,
@@ -40,7 +47,39 @@ export class UsersController {
             firstName: user.firstName,
             lastName: user.lastName,
             email: user.email,
+            avatarKey: user.avatarKey,
         };
+    }
+
+    @Put('me/avatar')
+    @UseGuards(JwtAuthGuard)
+    @UseInterceptors(
+        FileInterceptor('file', {
+            limits: { fileSize: 5 * 1024 * 1024, fields: 0 },
+        }),
+    )
+    uploadAvatar(
+        @CurrentUser() user: User,
+        @UploadedFile() file: Express.Multer.File | undefined,
+    ) {
+        return this.usersService.uploadAvatar(user.id, file);
+    }
+
+    @Get('me/avatar')
+    @UseGuards(JwtAuthGuard)
+    @Header('Cache-Control', 'private, no-store')
+    async downloadAvatar(@CurrentUser() user: User) {
+        const { buffer, contentType } = await this.usersService.downloadAvatar(
+            user.avatarKey,
+        );
+        return new StreamableFile(buffer, { type: contentType });
+    }
+
+    @Delete('me/avatar')
+    @UseGuards(JwtAuthGuard)
+    @HttpCode(HttpStatus.NO_CONTENT)
+    async deleteAvatar(@CurrentUser() user: User) {
+        await this.usersService.deleteAvatar(user.id);
     }
 
     @Get()
