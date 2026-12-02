@@ -3,13 +3,11 @@ import {
     Body,
     Controller,
     Delete,
-    ForbiddenException,
     InternalServerErrorException,
     Logger,
     Param,
     Patch,
     Post,
-    UnauthorizedException,
     UploadedFiles,
     UseGuards,
     UseInterceptors,
@@ -34,9 +32,7 @@ import { extname } from 'node:path';
 import { Sequelize } from 'sequelize-typescript';
 import { FileManagerService } from '../file/file-manager.service.js';
 import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
-import { Roles } from '../auth/decorators/roles.decorator.js';
 import { JwtAuthGuard } from '../auth/jwtAuth.guard.js';
-import { UserRole } from '../users/enums/user-role.enum.js';
 import { type User } from '../users/user.model.js';
 import { s3ManagerService } from '../s3/s3-manager.service.js';
 import { StudentVerificationRepository } from './verification/student-verification.repository.js';
@@ -103,7 +99,6 @@ export class StudentController {
 
     @Post('verify/identity')
     @UseGuards(JwtAuthGuard)
-    @Roles([UserRole.STUDENT])
     @UseInterceptors(
         FilesInterceptor('files', 3, {
             limits: {
@@ -113,11 +108,9 @@ export class StudentController {
         }),
     )
     async verifyIdentity(
-        @CurrentUser() student: User | null,
+        @CurrentUser() student: User,
         @UploadedFiles() files: Express.Multer.File[] | undefined,
     ): Promise<{ verificationId: number; status: 'PENDING'; message: null }> {
-        if (!student) throw new UnauthorizedException();
-        if (student.role !== UserRole.STUDENT) throw new ForbiddenException();
         if (!files || files.length < 2 || files.length > 3) {
             throw new BadRequestException(
                 'Envoyez une ou deux images et un certificat PDF',

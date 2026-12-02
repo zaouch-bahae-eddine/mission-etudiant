@@ -7,7 +7,6 @@ import {
 import { UsersService } from '../users/users.service.js';
 import bcrypt from 'bcryptjs';
 import { JwtService } from '@nestjs/jwt';
-import { UserRole } from '../users/enums/user-role.enum.js';
 
 @Injectable()
 export class LoginService {
@@ -42,7 +41,7 @@ export class LoginService {
             );
         }
 
-        return this.generateTokens(user.id, user.role);
+        return this.generateTokens(user.id);
     }
 
     async refresh(refreshToken: string) {
@@ -72,9 +71,9 @@ export class LoginService {
         }
     }
 
-    async generateTokens(userId: number, userRole: UserRole) {
+    async generateTokens(userId: number) {
         const accessToken = await this.jwtService.signAsync(
-            { sub: userId, type: 'access', role: userRole },
+            { sub: userId, type: 'access' },
             {
                 secret: process.env.JWT_ACCESS_SECRET,
                 expiresIn: '15m',

@@ -1,5 +1,4 @@
 import { Table, Column, Model, DataType, HasMany } from 'sequelize-typescript';
-import { UserRole } from './enums/user-role.enum.js';
 
 @Table({ tableName: 'users', timestamps: true, underscored: true })
 export class User extends Model {
@@ -28,12 +27,6 @@ export class User extends Model {
 
     @Column({ type: DataType.STRING(255), allowNull: false })
     declare passwordHash: string;
-
-    @Column({
-        type: DataType.ENUM(...Object.values(UserRole)),
-        allowNull: false,
-    })
-    declare role: UserRole;
 
     @Column({ type: DataType.STRING(13), allowNull: true })
     declare phone: string | null;

@@ -3,6 +3,7 @@ import { MissionsService } from '../missions.service.js';
 import { AppModule } from '../../app.module.js';
 import { getTestingModule } from '../../test/setup.js';
 import { UserSpecHelper } from '../../users/tests/user-spec-helper.js';
+import { Mission } from '../mission.model.js';
 
 describe('MissionsService', () => {
     let service: MissionsService;
@@ -73,7 +74,7 @@ describe('MissionsService', () => {
         expect(updatedMission?.title).toEqual('Updated Mission');
     });
 
-    it.concurrent('should delete a mission', async () => {
+    it.concurrent('should soft delete a mission and exclude it from updates', async () => {
         const user = await userHelper.createUserSpec();
         const mission = await service.create({
             title: 'Delete Mission',
@@ -87,5 +88,10 @@ describe('MissionsService', () => {
         expect(deleted).toBe(true);
         const foundMission = await service.findOne(mission.id);
         expect(foundMission).toBeNull();
+        expect(await service.update(mission.id, { title: 'Updated' })).toBeNull();
+        expect(await service.delete(mission.id)).toBe(false);
+        const stored = await Mission.findByPk(mission.id, { paranoid: false });
+        expect(stored?.deletedAt).toBeInstanceOf(Date);
+        expect(stored?.title).toBe(mission.title);
     });
 });

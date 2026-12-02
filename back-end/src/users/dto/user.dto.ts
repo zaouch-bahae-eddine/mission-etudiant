@@ -1,5 +1,4 @@
 import z from 'zod';
-import { UserRole } from '../enums/user-role.enum.js';
 
 export const userSchema = z
     .object({
@@ -9,7 +8,6 @@ export const userSchema = z
         password: z
             .string()
             .min(6, { message: 'Password must be at least 6 characters long' }),
-        role: z.nativeEnum(UserRole, { message: 'Invalid user role' }),
         phone: z
             .string()
             .max(13, { message: 'Phone number is too long' })

@@ -1,11 +1,16 @@
-import { Table, Column, Model, DataType } from 'sequelize-typescript';
+import { Table, Column, Model, DataType, DeletedAt } from 'sequelize-typescript';
 
 @Table({
     tableName: 'missions',
     timestamps: true,
     underscored: true,
+    paranoid: true,
 })
 export class Mission extends Model {
+    @DeletedAt
+    @Column(DataType.DATE)
+    declare deletedAt: Date | null;
+
     @Column({
         type: DataType.STRING,
         allowNull: false,

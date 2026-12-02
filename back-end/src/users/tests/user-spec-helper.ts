@@ -1,5 +1,4 @@
 import { faker } from '@faker-js/faker';
-import { UserRole } from '../enums/user-role.enum.js';
 import { UsersService } from '../users.service.js';
 import { type UserDto, type UserUpdateDto } from '../dto/user.dto.js';
 import { getTestingModule } from '../../test/setup.js';
@@ -13,7 +12,6 @@ export class UserSpecHelper {
             lastName: faker.person.lastName(),
             email: faker.internet.email(),
             password: faker.internet.password({ length: 16 }),
-            role: UserRole.STUDENT,
             city: faker.location.city(),
             postalCode: faker.location.zipCode('#####'),
             ...overrides,

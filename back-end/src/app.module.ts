@@ -4,6 +4,7 @@ import { AppService } from './app.service.js';
 import { SequelizeModule } from '@nestjs/sequelize';
 import { MissionsModule } from './missions/missions.module.js';
 import { Mission } from './missions/mission.model.js';
+import { MissionApplicationsModule } from './mission-applications/mission-applications.module.js';
 import { UsersController } from './users/users.controller.js';
 import { UsersModule } from './users/users.module.js';
 import { StudentModule } from './student/student.module.js';
@@ -47,6 +48,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
         AuthModule,
         MissionsModule,
+        MissionApplicationsModule,
         UsersModule,
         StudentModule,
     ],

@@ -7,6 +7,7 @@ import {
     HttpStatus,
     UnauthorizedException,
     Param,
+    ParseIntPipe,
     Patch,
     Post,
     Query,
@@ -26,17 +27,13 @@ import {
 import { User } from './user.model.js';
 import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
 import { JwtAuthGuard } from '../auth/jwtAuth.guard.js';
-import { Roles } from '../auth/decorators/roles.decorator.js';
-import { UserRole } from './enums/user-role.enum.js';
 
 @Controller('users')
-@UseGuards(JwtAuthGuard)
-@Roles([UserRole.CLIENT, UserRole.STUDENT])
 export class UsersController {
     constructor(private readonly usersService: UsersService) {}
 
     @Get('me')
-    @Roles([UserRole.CLIENT, UserRole.STUDENT])
+    @UseGuards(JwtAuthGuard)
     getProfile(@CurrentUser() user: User | null) {
         if (!user) throw new UnauthorizedException();
         return {
@@ -47,6 +44,7 @@ export class UsersController {
     }
 
     @Get()
+    @UseGuards(JwtAuthGuard)
     async getAllUsers(
         @Query({ schema: paginationFilterSchema }) query: PaginationFilterDto,
     ) {
@@ -59,12 +57,13 @@ export class UsersController {
     }
 
     @Patch(':id')
+    @UseGuards(JwtAuthGuard)
     async updateUser(
-        @Param('id') userId: number,
+        @Param('id', ParseIntPipe) userId: number,
         @Body({ schema: UserUpdateSchema }) user: UserUpdateDto,
-        @CurrentUser() currentUser: User
+        @CurrentUser() currentUser: User,
     ) {
-        if(currentUser.id !== userId) {
+        if (currentUser.id !== userId) {
             throw new HttpException('Action not allowed', HttpStatus.FORBIDDEN);
         }
         const passwordHash = user.password
@@ -74,9 +73,15 @@ export class UsersController {
         return this.usersService.update(userId, { ...user, passwordHash });
     }
 
-    // TO-DO: Admin only
     @Delete(':id')
-    async deleteUser(@Param('id') id: number) {
+    @UseGuards(JwtAuthGuard)
+    async deleteUser(
+        @Param('id', ParseIntPipe) id: number,
+        @CurrentUser() currentUser: User,
+    ) {
+        if (currentUser.id !== id) {
+            throw new HttpException('Action not allowed', HttpStatus.FORBIDDEN);
+        }
         return this.usersService.delete(id);
     }
 }

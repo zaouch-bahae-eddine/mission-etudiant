@@ -5,7 +5,6 @@ import { PaginationFilterDto } from '../pagination/pagination.js';
 import { type Transaction } from 'sequelize';
 import { type UserDto } from './dto/user.dto.js';
 import bcrypt from 'bcryptjs';
-import { UserRole } from './enums/user-role.enum.js';
 
 @Injectable()
 export class UsersService {

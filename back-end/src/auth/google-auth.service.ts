@@ -2,7 +2,6 @@ import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { OAuth2Client } from 'google-auth-library';
 import { ConfigService } from '@nestjs/config';
 import { UsersService } from '../users/users.service.js';
-import { UserRole } from '../users/enums/user-role.enum.js';
 import { LoginService } from './login.service.js';
 
 @Injectable()
@@ -26,14 +25,13 @@ export class GoogleAuthService {
                 lastName,
                 email,
                 password: '',
-                role: UserRole.CLIENT, // by default role is client intel the user complete the profile and verify the student account
                 userProviderId: googleId,
                 provider: 'google',
                 avatarKey,
             });
         }
 
-        return this.loginService.generateTokens(user.id, user.role);
+        return this.loginService.generateTokens(user.id);
     }
 
     async verifyToken(idToken: string) {

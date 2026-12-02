@@ -1,5 +1,3 @@
-CREATE TYPE user_role AS ENUM ('client', 'student', 'admin');
-
 CREATE TABLE
     users (
         id SERIAL PRIMARY KEY,
@@ -8,7 +6,6 @@ CREATE TABLE
         email VARCHAR(255) UNIQUE NOT NULL,
         email_verified_at TIMESTAMPTZ,
         password_hash VARCHAR(255) NOT NULL,
-        role user_role NOT NULL DEFAULT 'client',
         phone VARCHAR(13),
         phone_verified_at TIMESTAMPTZ,
         avatar_key TEXT,
@@ -30,7 +27,8 @@ CREATE TABLE
         location VARCHAR(255) NOT NULL,
         author_id INTEGER NOT NULL REFERENCES users (id) ON DELETE RESTRICT,
         created_at TIMESTAMPTZ DEFAULT NOW (),
-        updated_at TIMESTAMPTZ DEFAULT NOW ()
+        updated_at TIMESTAMPTZ DEFAULT NOW (),
+        deleted_at TIMESTAMPTZ
     );
 
 CREATE TABLE
@@ -87,20 +85,20 @@ CREATE TABLE
 -- verification status type
 CREATE TYPE verification_status AS ENUM (
     -- Documents reçus, job à exécuter --
-    'PENDING', 
+    'PENDING',
     -- L’OCR et les contrôles automatiques sont en cours.
     'PROCESSING',
     -- Les contrôles automatiques sont terminés et satisfaits.
     'AUTO_CHECK_PASSED',
-     -- Intervention humaine nécessaire
+    -- Intervention humaine nécessaire
     'MANUAL_REVIEW',
-     -- Nouveaux documents demandés
+    -- Nouveaux documents demandés
     'RESUBMISSION_REQUIRED',
     -- Vérification approuvée au niveau défini --
-    'VERIFIED', 
-     -- Demande refusée avec motif --
+    'VERIFIED',
+    -- Demande refusée avec motif --
     'REJECTED',
-     -- Échec technique à reprendre --
+    -- Échec technique à reprendre --
     'TECHNICAL_ERROR'
 );
 
@@ -132,3 +130,19 @@ CREATE TABLE
         deleted_at TIMESTAMPTZ,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW ()
     );
+
+-- Mission Applications--
+CREATE TYPE mission_application_status AS ENUM ('PENDING', 'ACCEPTED', 'REJECTED', 'WITHDRAWN');
+
+CREATE TABLE
+    mission_applications (
+        id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+        mission_id BIGINT NOT NULL REFERENCES missions (id) ON DELETE CASCADE,
+        user_id BIGINT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        status mission_application_status NOT NULL DEFAULT 'PENDING',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW (),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW (),
+        CONSTRAINT unique_mission_application UNIQUE (mission_id, user_id)
+    );
+
+CREATE INDEX idx_mission_applications_user ON mission_applications (user_id);

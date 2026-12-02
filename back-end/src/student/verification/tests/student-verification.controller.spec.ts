@@ -11,7 +11,6 @@ import request from 'supertest';
 import { vi } from 'vitest';
 import { s3ManagerService } from '../../../s3/s3-manager.service.js';
 import { AppModule } from '../../../app.module.js';
-import { UserRole } from '../../../users/enums/user-role.enum.js';
 import { type User } from '../../../users/user.model.js';
 import { UsersService } from '../../../users/users.service.js';
 import { StudentVerification } from '../student-verification.model.js';
@@ -81,7 +80,6 @@ describe('StudentController verification (HTTP)', () => {
             lastName: 'Zaouch',
             email: `${randomUUID()}@example.test`,
             password: randomUUID(),
-            role: UserRole.STUDENT,
         });
         vi.spyOn(storage, 'uploadFile').mockImplementation(async (file) => {
             storedFiles.set(file.originalname, file.buffer);
@@ -113,8 +111,8 @@ describe('StudentController verification (HTTP)', () => {
         student = undefined;
     });
 
-    function submit(role = UserRole.STUDENT) {
-        const token = jwt.sign({ sub: student?.id, role });
+    function submit() {
+        const token = jwt.sign({ sub: student?.id, type: 'access' });
         return request(app.getHttpServer())
             .post(path)
             .set('Authorization', 'Bearer ' + token);
@@ -242,11 +240,10 @@ describe('StudentController verification (HTTP)', () => {
             }));
     }
 
-    it('returns 401 without a student access token', async () => {
+    it('returns 401 without an access token', async () => {
         await request(app.getHttpServer())
             .post(path)
             .expect(HttpStatus.UNAUTHORIZED);
-        await submit(UserRole.CLIENT).expect(HttpStatus.UNAUTHORIZED);
     });
 
     it('returns 400 when a document is missing or its contents do not match its extension', async () => {

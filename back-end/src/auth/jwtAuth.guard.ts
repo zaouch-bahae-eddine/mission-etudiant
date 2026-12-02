@@ -6,23 +6,15 @@ import {
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { UsersService } from '../users/users.service.js';
-import { Reflector } from '@nestjs/core';
-import { Roles } from './decorators/roles.decorator.js';
 
 @Injectable()
 export class JwtAuthGuard implements CanActivate {
     constructor(
         private readonly jwtService: JwtService,
         private readonly userService: UsersService,
-        private readonly reflector: Reflector,
     ) {}
 
     async canActivate(context: ExecutionContext): Promise<boolean> {
-        const roles = this.reflector.get(Roles, context.getHandler());
-        if (!roles) {
-            return true;
-        }
-
         const request = context.switchToHttp().getRequest();
 
         const authHeader = request.headers.authorization;
@@ -32,14 +24,22 @@ export class JwtAuthGuard implements CanActivate {
         }
 
         try {
-            const payload = await this.jwtService.verifyAsync(token);
-
-            if (!roles.includes(payload.role)) {
-                throw new UnauthorizedException('Action not allawed');
+            const payload = await this.jwtService.verifyAsync<{
+                sub: number;
+                type: string;
+            }>(token);
+            if (
+                payload.type !== 'access' ||
+                !Number.isSafeInteger(payload.sub) ||
+                payload.sub <= 0
+            ) {
+                throw new UnauthorizedException();
             }
 
-            request['user'] = await this.userService.findOne(payload.sub);
-        } catch (err) {
+            const user = await this.userService.findOne(payload.sub);
+            if (!user) throw new UnauthorizedException();
+            request.user = user;
+        } catch {
             throw new UnauthorizedException('Token invalide ou expiré');
         }
 

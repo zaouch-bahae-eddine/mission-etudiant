@@ -62,7 +62,15 @@ describe('UsersController', () => {
         const user = await userHelper.createUserSpec({
             firstName: 'deleteuser',
         });
-        const deleted = await controller.deleteUser(user.id);
+        const deleted = await controller.deleteUser(user.id, user);
         expect(deleted).toBe(true);
+    });
+
+    it.concurrent('should forbid deleting another user', async () => {
+        const currentUser = await userHelper.createUserSpec();
+        const otherUser = await userHelper.createUserSpec();
+        await expect(
+            controller.deleteUser(otherUser.id, currentUser),
+        ).rejects.toMatchObject({ status: HttpStatus.FORBIDDEN });
     });
 });
