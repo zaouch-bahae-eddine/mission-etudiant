@@ -18,8 +18,15 @@ import {
     MissionApplicationsRepository,
 } from './mission-applications.repository.js';
 
-const missionIdSchema = z.number().int().positive();
-const applicationIdSchema = z.number().positive();
+const missionIdSchema = z
+    .string()
+    .regex(/^[1-9]\d{0,9}$/)
+    .transform(Number)
+    .pipe(z.number().max(2147483647));
+const applicationIdSchema = z
+    .string()
+    .regex(/^[1-9]\d{0,18}$/)
+    .refine((id) => id.length < 19 || id <= '9223372036854775807');
 const decisionSchema = z.strictObject({
     status: z.enum([
         MissionApplicationStatus.ACCEPTED,

@@ -1,6 +1,9 @@
 import { type INestApplication } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
+import { getRedisConnectionToken } from '@nestjs-modules/ioredis';
+import type { Redis } from 'ioredis';
 import request from 'supertest';
+import { vi } from 'vitest';
 import { MissionsService } from '../../missions/missions.service.js';
 import { MissionSpecHelper } from '../../missions/tests/mission-spec-helper.js';
 import { getTestingModule } from '../../test/setup.js';
@@ -102,6 +105,11 @@ describe('Mission applications (HTTP and PostgreSQL)', () => {
 
         const decisionPath = `${path}/${application.id}`;
         await http
+            .patch(`${studentMissionPath}/${application.id}`)
+            .set('Authorization', student.authorization)
+            .send({ status: 'ACCEPTED' })
+            .expect(404);
+        await http
             .patch(`${decisionPath}/withdraw`)
             .set('Authorization', otherStudent.authorization)
             .expect(404);
@@ -135,11 +143,73 @@ describe('Mission applications (HTTP and PostgreSQL)', () => {
             .post(path)
             .set('Authorization', otherStudent.authorization)
             .expect(201);
+        const ownerList = await http
+            .get(path)
+            .set('Authorization', owner.authorization)
+            .expect(200);
+        expect(ownerList.body).toMatchObject([
+            { id: secondApplication.body.id, status: 'PENDING' },
+            { id: application.id, status: 'ACCEPTED' },
+        ]);
+        await http
+            .get(ownPath)
+            .set('Authorization', otherStudent.authorization)
+            .expect(200)
+            .expect(({ body }) =>
+                expect(body).toMatchObject([
+                    { id: secondApplication.body.id, status: 'PENDING' },
+                ]),
+            );
+        const findAll = vi.spyOn(MissionApplication, 'findAll');
+        try {
+            await http
+                .get(path)
+                .set('Authorization', owner.authorization)
+                .expect(200, ownerList.body);
+            expect(findAll).not.toHaveBeenCalled();
+
+            const redis = getTestingModule().get<Redis>(
+                getRedisConnectionToken(),
+            );
+            const get = vi
+                .spyOn(redis, 'get')
+                .mockRejectedValueOnce(new Error('Redis unavailable'));
+            try {
+                await http
+                    .get(path)
+                    .set('Authorization', owner.authorization)
+                    .expect(200, ownerList.body);
+                expect(findAll).toHaveBeenCalledOnce();
+            } finally {
+                get.mockRestore();
+            }
+        } finally {
+            findAll.mockRestore();
+        }
         await http
             .patch(`${path}/${secondApplication.body.id}/withdraw`)
             .set('Authorization', otherStudent.authorization)
             .expect(200)
             .expect(({ body }) => expect(body.status).toBe('WITHDRAWN'));
+        await http
+            .get(ownPath)
+            .set('Authorization', otherStudent.authorization)
+            .expect(200)
+            .expect(({ body }) =>
+                expect(body).toMatchObject([
+                    { id: secondApplication.body.id, status: 'WITHDRAWN' },
+                ]),
+            );
+        await http
+            .get(path)
+            .set('Authorization', owner.authorization)
+            .expect(200)
+            .expect(({ body }) =>
+                expect(body[0]).toMatchObject({
+                    id: secondApplication.body.id,
+                    status: 'WITHDRAWN',
+                }),
+            );
 
         expect(await missions.delete(mission.id)).toBe(true);
         await http

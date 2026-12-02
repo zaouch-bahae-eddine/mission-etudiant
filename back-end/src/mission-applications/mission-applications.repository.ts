@@ -6,6 +6,7 @@ import {
 import { InjectConnection, InjectModel } from '@nestjs/sequelize';
 import { type Transaction, UniqueConstraintError } from 'sequelize';
 import { Sequelize } from 'sequelize-typescript';
+import { CacheService } from '../cache/cache.service.js';
 import { Mission } from '../missions/mission.model.js';
 import {
     MissionApplication,
@@ -14,6 +15,31 @@ import {
 
 export type ApplicationDecision =
     MissionApplicationStatus.ACCEPTED | MissionApplicationStatus.REJECTED;
+
+type ApplicationListItem = Pick<
+    MissionApplication,
+    'id' | 'missionId' | 'userId' | 'status'
+> & { createdAt: string; updatedAt: string };
+
+const cachePrefix = 'mission_applications:';
+
+function toListItem({
+    id,
+    missionId,
+    userId,
+    status,
+    createdAt,
+    updatedAt,
+}: MissionApplication): ApplicationListItem {
+    return {
+        id,
+        missionId,
+        userId,
+        status,
+        createdAt: createdAt.toISOString(),
+        updatedAt: updatedAt.toISOString(),
+    };
+}
 
 @Injectable()
 export class MissionApplicationsRepository {
@@ -24,20 +50,27 @@ export class MissionApplicationsRepository {
         private readonly missions: typeof Mission,
         @InjectConnection()
         private readonly sequelize: Sequelize,
+        private readonly cache: CacheService,
     ) {}
-
     async create(
         missionId: number,
         userId: number,
     ): Promise<MissionApplication> {
         try {
-            return await this.sequelize.transaction(async (transaction) => {
-                await this.findMission(missionId, undefined, transaction);
-                return this.applications.create(
-                    { missionId, userId },
-                    { transaction },
-                );
-            });
+            const application = await this.sequelize.transaction(
+                async (transaction) => {
+                    await this.findMission(missionId, undefined, transaction);
+                    return this.applications.create(
+                        { missionId, userId },
+                        { transaction },
+                    );
+                },
+            );
+            await this.cache.invalidate(
+                `${cachePrefix}user:${userId}`,
+                `${cachePrefix}mission:${missionId}`,
+            );
+            return application;
         } catch (error) {
             if (error instanceof UniqueConstraintError) {
                 throw new ConflictException('Application already exists');
@@ -46,21 +79,29 @@ export class MissionApplicationsRepository {
         }
     }
 
-    findByUser(userId: number): Promise<MissionApplication[]> {
-        return this.applications.findAll({
-            where: { userId },
-            order: [['id', 'DESC']],
+    async findByUser(userId: number): Promise<ApplicationListItem[]> {
+        const key = `${cachePrefix}user:${userId}`;
+        return this.cache.getOrSet(key, async () => {
+            const rows = await this.applications.findAll({
+                where: { userId },
+                order: [['id', 'DESC']],
+            });
+            return rows.map(toListItem);
         });
     }
 
     async findByMission(
         missionId: number,
         authorId: number,
-    ): Promise<MissionApplication[]> {
+    ): Promise<ApplicationListItem[]> {
         await this.findMission(missionId, authorId);
-        return this.applications.findAll({
-            where: { missionId },
-            order: [['id', 'DESC']],
+        const key = `${cachePrefix}mission:${missionId}`;
+        return this.cache.getOrSet(key, async () => {
+            const rows = await this.applications.findAll({
+                where: { missionId },
+                order: [['id', 'DESC']],
+            });
+            return rows.map(toListItem);
         });
     }
 
@@ -90,25 +131,36 @@ export class MissionApplicationsRepository {
             | { authorId: number; userId?: never }
             | { userId: number; authorId?: never },
     ): Promise<MissionApplication> {
-        return this.sequelize.transaction(async (transaction) => {
-            await this.findMission(missionId, actor.authorId, transaction);
-            const where = {
-                id,
-                missionId,
-                ...(actor.userId === undefined ? {} : { userId: actor.userId }),
-            };
-            const application = await this.applications.findOne({
-                where,
-                transaction,
-            });
-            if (!application) {
-                throw new NotFoundException('Application not found');
-            }
-            if (application.status !== MissionApplicationStatus.PENDING) {
-                throw new ConflictException('Application is no longer pending');
-            }
-            return application.update({ status }, { transaction });
-        });
+        const updated = await this.sequelize.transaction(
+            async (transaction) => {
+                await this.findMission(missionId, actor.authorId, transaction);
+                const where = {
+                    id,
+                    missionId,
+                    ...(actor.userId === undefined
+                        ? {}
+                        : { userId: actor.userId }),
+                };
+                const application = await this.applications.findOne({
+                    where,
+                    transaction,
+                });
+                if (!application) {
+                    throw new NotFoundException('Application not found');
+                }
+                if (application.status !== MissionApplicationStatus.PENDING) {
+                    throw new ConflictException(
+                        'Application is no longer pending',
+                    );
+                }
+                return application.update({ status }, { transaction });
+            },
+        );
+        await this.cache.invalidate(
+            `${cachePrefix}user:${updated.userId}`,
+            `${cachePrefix}mission:${missionId}`,
+        );
+        return updated;
     }
 
     private async findMission(
