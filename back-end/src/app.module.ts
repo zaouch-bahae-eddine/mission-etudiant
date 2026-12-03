@@ -4,13 +4,13 @@ import { AppService } from './app.service.js';
 import { SequelizeModule } from '@nestjs/sequelize';
 import { MissionsModule } from './missions/missions.module.js';
 import { Mission } from './missions/mission.model.js';
-import { UsersController } from './users/users.controller.js';
+import { MissionApplicationsModule } from './mission-applications/mission-applications.module.js';
 import { UsersModule } from './users/users.module.js';
 import { StudentModule } from './student/student.module.js';
 import { AuthModule } from './auth/auth.module.js';
 import { APP_PIPE } from '@nestjs/core';
-import { ConfigModule } from '@nestjs/config';
-import { JwtModule } from '@nestjs/jwt';
+import { ConfigModule, ConfigService } from '@nestjs/config';
+import { RedisModule } from '@nestjs-modules/ioredis';
 import { QueueModule } from './queue.module.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
@@ -43,10 +43,26 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
             models: [Mission],
         }),
 
+        RedisModule.forRootAsync({
+            inject: [ConfigService],
+            useFactory: (config: ConfigService) => ({
+                type: 'single',
+                options: {
+                    host: config.get('REDIS_HOST', 'localhost'),
+                    port: config.get<number>('REDIS_PORT', 6379),
+                    password: config.get<string>('REDIS_PASSWORD'),
+                    maxRetriesPerRequest: 1,
+                    enableOfflineQueue: false,
+                    commandTimeout: 500,
+                },
+            }),
+        }),
+
         QueueModule,
 
         AuthModule,
         MissionsModule,
+        MissionApplicationsModule,
         UsersModule,
         StudentModule,
     ],

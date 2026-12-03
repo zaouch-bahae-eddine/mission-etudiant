@@ -3,7 +3,6 @@ import { JwtService } from '@nestjs/jwt';
 import request from 'supertest';
 import { UserSpecHelper } from '../../users/tests/user-spec-helper.js';
 import type { User } from '../../users/user.model.js';
-import { UserRole } from '../../users/enums/user-role.enum.js';
 import { UsersService } from '../../users/users.service.js';
 import { getTestingModule } from '../../test/setup.js';
 
@@ -47,13 +46,12 @@ describe('AuthController (HTTP)', () => {
             accessToken: expect.any(String),
             refreshToken: expect.any(String),
         });
-        await expect(
-            jwtService.verifyAsync(response.body.accessToken),
-        ).resolves.toMatchObject({
+        const payload = await jwtService.verifyAsync(response.body.accessToken);
+        expect(payload).toMatchObject({
             sub: user?.id,
             type: 'access',
-            role: user?.role,
         });
+        expect(payload).not.toHaveProperty('role');
     });
 
     it('returns 403 for an incorrect password', async () => {
@@ -86,6 +84,11 @@ describe('AuthController (HTTP)', () => {
         const payload = await jwtService.verifyAsync(body.accessToken);
         expect(payload).toMatchObject({ sub: user?.id, type: 'access' });
         expect(payload.exp - payload.iat).toBe(15 * 60);
+        await request(app.getHttpServer())
+            .get('/users/me')
+            .set('Authorization', `Bearer ${body.accessToken}`)
+            .expect(HttpStatus.OK)
+            .expect(({ body }) => expect(body.email).toBe(credentials.email));
     });
 
     it.each([{}, { refreshToken: 'invalid-token' }])(
@@ -122,9 +125,8 @@ describe('AuthController (HTTP)', () => {
             .expect(HttpStatus.UNAUTHORIZED);
     });
 
-    it('registers a client without address fields', async () => {
+    it('registers a user without address fields', async () => {
         const email = 'registered-' + credentials.email;
-        const avatarKey = 'avatars/camille.png';
         const usersService = getTestingModule().get(UsersService);
 
         try {
@@ -135,20 +137,18 @@ describe('AuthController (HTTP)', () => {
                     lastName: 'Martin',
                     email,
                     password,
-                    role: UserRole.CLIENT,
-                    avatarKey,
                 })
                 .expect(HttpStatus.CREATED);
 
             expect(body).toMatchObject({
                 email,
-                role: UserRole.CLIENT,
-                avatarKey,
+                avatarKey: null,
                 city: null,
                 postalCode: null,
             });
             expect(body).not.toHaveProperty('passwordHash');
             expect(body).not.toHaveProperty('password');
+            expect(body).not.toHaveProperty('role');
         } finally {
             const registered = await usersService.findByEmail(email);
             if (registered) await usersService.delete(registered.id);

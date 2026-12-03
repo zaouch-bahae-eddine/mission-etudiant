@@ -1,4 +1,8 @@
-import { BadRequestException, Injectable, PayloadTooLargeException } from '@nestjs/common';
+import {
+    BadRequestException,
+    Injectable,
+    PayloadTooLargeException,
+} from '@nestjs/common';
 import { fileTypeFromBuffer } from 'file-type';
 import { extname } from 'path';
 
@@ -31,7 +35,9 @@ export class FileManagerService {
         }
 
         // 5. Type réel détecté depuis les octets
-        const detectedType = await fileTypeFromBuffer(file.buffer);
+        const detectedType = await fileTypeFromBuffer(file.buffer).catch(
+            () => undefined,
+        );
 
         if (!detectedType || !allowedMimes.includes(detectedType.mime)) {
             throw new BadRequestException(

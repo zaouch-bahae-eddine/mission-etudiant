@@ -1,34 +1,19 @@
 import { UnauthorizedException, type ExecutionContext } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import { MissionController } from '../../missions/mission.controller.js';
 import { getTestingModule } from '../../test/setup.js';
-import { UserRole } from '../../users/enums/user-role.enum.js';
 import { UserSpecHelper } from '../../users/tests/user-spec-helper.js';
 import type { User } from '../../users/user.model.js';
 import { UsersService } from '../../users/users.service.js';
 import { JwtAuthGuard } from '../jwtAuth.guard.js';
-import { Roles } from '../decorators/roles.decorator.js';
 
 describe('JwtAuthGuard', () => {
-    class TestController {
-        @Roles([UserRole.STUDENT])
-        studentRoute() {}
-
-        @Roles([UserRole.CLIENT])
-        clientRoute() {}
-    }
-
-    const { studentRoute, clientRoute } = TestController.prototype;
     let jwt: JwtService;
     let guard: JwtAuthGuard;
     let user: User;
     let userHelper: UserSpecHelper;
     let usersService: UsersService;
 
-    function httpContext(
-        handler: ReturnType<ExecutionContext['getHandler']>,
-        authorization?: string,
-    ) {
+    function httpContext(authorization?: string) {
         const request: {
             headers: { authorization?: string };
             user?: User;
@@ -36,7 +21,6 @@ describe('JwtAuthGuard', () => {
             headers: authorization === undefined ? {} : { authorization },
         };
         const context = {
-            getHandler: () => handler,
             switchToHttp: () => ({ getRequest: () => request }),
         } as ExecutionContext;
         return { context, request };
@@ -58,71 +42,54 @@ describe('JwtAuthGuard', () => {
         if (user) await usersService.delete(user.id);
     });
 
-    it('allows a handler without role metadata', async () => {
-        const { context, request } = httpContext(
-            MissionController.prototype.getAllMission,
-        );
-        await expect(guard.canActivate(context)).resolves.toBe(true);
-        expect(request.user).toBeUndefined();
-    });
-
     it.each([undefined, '', 'Basic token', 'Bearer'])(
         'rejects a missing or malformed authorization header (%s)',
         async (header) => {
             await expect(
-                guard.canActivate(httpContext(studentRoute, header).context),
+                guard.canActivate(httpContext(header).context),
             ).rejects.toBeInstanceOf(UnauthorizedException);
         },
     );
 
     it('rejects invalid and expired tokens', async () => {
         const expired = await jwt.signAsync(
-            { sub: user.id, type: 'access', role: user.role },
+            { sub: user.id, type: 'access' },
             { expiresIn: -1 },
         );
 
         for (const token of ['invalid-token', expired]) {
             await expect(
-                guard.canActivate(
-                    httpContext(studentRoute, `Bearer ${token}`).context,
-                ),
+                guard.canActivate(httpContext(`Bearer ${token}`).context),
             ).rejects.toBeInstanceOf(UnauthorizedException);
         }
     });
 
-    it('attaches the user to the request for an allowed role', async () => {
+    it('attaches the authenticated user to the request', async () => {
         const token = await jwt.signAsync({
             sub: user.id,
             type: 'access',
-            role: user.role,
         });
-        const { context, request } = httpContext(
-            studentRoute,
-            `Bearer ${token}`,
-        );
+        const { context, request } = httpContext(`Bearer ${token}`);
 
         await expect(guard.canActivate(context)).resolves.toBe(true);
         expect(request.user).toMatchObject({
             id: user.id,
             email: user.email,
-            role: user.role,
         });
     });
 
-    it.each([UserRole.STUDENT, 'admin'])(
-        'rejects a token with role %s on a client-only handler',
-        async (role) => {
-            const token = await jwt.signAsync({
-                sub: user.id,
-                type: 'access',
-                role,
-            });
+    it('rejects a refresh token even if signed with the access secret', async () => {
+        const token = await jwt.signAsync({ sub: user.id, type: 'refresh' });
+        await expect(
+            guard.canActivate(httpContext(`Bearer ${token}`).context),
+        ).rejects.toBeInstanceOf(UnauthorizedException);
+    });
 
-            await expect(
-                guard.canActivate(
-                    httpContext(clientRoute, 'Bearer ' + token).context,
-                ),
-            ).rejects.toBeInstanceOf(UnauthorizedException);
-        },
-    );
+    it('rejects an access token after the user is deleted', async () => {
+        const token = await jwt.signAsync({ sub: user.id, type: 'access' });
+        await usersService.delete(user.id);
+        await expect(
+            guard.canActivate(httpContext(`Bearer ${token}`).context),
+        ).rejects.toBeInstanceOf(UnauthorizedException);
+    });
 });

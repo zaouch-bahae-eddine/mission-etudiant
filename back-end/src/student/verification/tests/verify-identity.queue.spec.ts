@@ -6,7 +6,6 @@ import { vi } from 'vitest';
 import { AppModule } from '../../../app.module.js';
 import { FileManagerService } from '../../../file/file-manager.service.js';
 import { s3ManagerService } from '../../../s3/s3-manager.service.js';
-import { UserRole } from '../../../users/enums/user-role.enum.js';
 import { type User } from '../../../users/user.model.js';
 import { StudentController } from '../../student.controller.js';
 import { VERIFY_IDENTITY_QUEUE } from '../student-verification.module.js';
@@ -16,7 +15,7 @@ import { VerifyIdentityWorker } from '../workers/verify-identity.worker.js';
 
 describe(VERIFY_IDENTITY_QUEUE, () => {
     const verificationId = 42;
-    const student = { id: 8, role: UserRole.STUDENT } as User;
+    const student = { id: 8 } as User;
     const files = ['identity.png', 'certificate.pdf'].map(
         (originalname) => ({ originalname }) as Express.Multer.File,
     );

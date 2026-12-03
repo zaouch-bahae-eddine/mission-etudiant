@@ -6,7 +6,6 @@ import { randomBytes } from 'node:crypto';
 import request from 'supertest';
 import { vi } from 'vitest';
 import { getTestingModule } from '../../test/setup.js';
-import { UserRole } from '../../users/enums/user-role.enum.js';
 import { UserSpecHelper } from '../../users/tests/user-spec-helper.js';
 import { UsersService } from '../../users/users.service.js';
 import { GoogleAuthService } from '../google-auth.service.js';
@@ -89,7 +88,6 @@ describe('Google login (HTTP)', () => {
             firstName,
             lastName,
             email,
-            role: UserRole.CLIENT,
             userProviderId: googleId,
             provider: 'google',
             avatarKey,
@@ -99,7 +97,6 @@ describe('Google login (HTTP)', () => {
         await expect(jwt.verifyAsync(body.accessToken)).resolves.toMatchObject({
             sub: user!.id,
             type: 'access',
-            role: UserRole.CLIENT,
         });
         await expect(
             jwt.verifyAsync(body.refreshToken, {
@@ -111,7 +108,6 @@ describe('Google login (HTTP)', () => {
     it('logs in an existing user by Google subject even when the ID token changes', async () => {
         const user = await userHelper.createUserSpec({
             email,
-            role: UserRole.STUDENT,
             provider: 'google',
             userProviderId: googleId,
         });
@@ -128,7 +124,6 @@ describe('Google login (HTTP)', () => {
             ).resolves.toMatchObject({
                 sub: user.id,
                 type: 'access',
-                role: UserRole.STUDENT,
             });
         }
     });
@@ -153,7 +148,7 @@ describe('Google login (HTTP)', () => {
             .expect(HttpStatus.UNAUTHORIZED);
     });
 
-    it.each([{}, { idToken, role: UserRole.STUDENT }])(
+    it.each([{}, { idToken, role: 'student' }])(
         'returns 400 for invalid input %j before calling Google',
         async (input) => {
             const verifyIdToken = vi

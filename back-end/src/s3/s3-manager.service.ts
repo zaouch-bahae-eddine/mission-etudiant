@@ -4,9 +4,12 @@ import {
     PutObjectCommand,
     S3Client,
 } from '@aws-sdk/client-s3';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { extname } from 'path';
+
+type BucketSetting = 'AWS_IDENTITIES_BUCKET' | 'AWS_AVATAR_BUCKET';
 
 @Injectable()
 export class s3ManagerService {
@@ -15,7 +18,9 @@ export class s3ManagerService {
     constructor(private readonly configService: ConfigService) {}
 
     private get s3Client(): S3Client {
-        const endpoint = this.configService.get<string>('AWS_ENDPOINT_URL_S3')?.trim();
+        const endpoint = this.configService
+            .get<string>('AWS_ENDPOINT_URL_S3')
+            ?.trim();
         return (this.client ??= new S3Client({
             ...(endpoint && { endpoint, forcePathStyle: true }),
             region: this.configService.getOrThrow<string>('AWS_REGION'),
@@ -29,23 +34,40 @@ export class s3ManagerService {
         }));
     }
 
-    private get bucket(): string {
-        return this.configService.getOrThrow<string>('AWS_BUCKET');
-    }
-
-    async downloadFile(key: string): Promise<ArrayBuffer> {
+    async downloadFile(
+        key: string,
+        bucket: BucketSetting = 'AWS_IDENTITIES_BUCKET',
+    ): Promise<ArrayBuffer> {
         const { Body } = await this.s3Client.send(
-            new GetObjectCommand({ Bucket: this.bucket, Key: key }),
+            new GetObjectCommand({
+                Bucket: this.configService.getOrThrow<string>(bucket),
+                Key: key,
+            }),
         );
-        if (!Body) throw new Error('Missing verification document body');
+        if (!Body) throw new Error('Missing S3 object body');
         return Uint8Array.from(await Body.transformToByteArray()).buffer;
     }
 
-    async uploadFile(file: Express.Multer.File): Promise<string> {
-        const key = `${crypto.randomUUID()}${extname(file.originalname)}`;
+    signDownloadUrl(key: string, bucket: BucketSetting, expiresIn: number) {
+        return getSignedUrl(
+            this.s3Client,
+            new GetObjectCommand({
+                Bucket: this.configService.getOrThrow<string>(bucket),
+                Key: key,
+            }),
+            { expiresIn },
+        );
+    }
+
+    async uploadFile(
+        file: Express.Multer.File,
+        bucket: BucketSetting = 'AWS_IDENTITIES_BUCKET',
+    ): Promise<string> {
+        const prefix = bucket === 'AWS_AVATAR_BUCKET' ? 'avatars/' : '';
+        const key = `${prefix}${crypto.randomUUID()}${extname(file.originalname).toLowerCase()}`;
 
         const command = new PutObjectCommand({
-            Bucket: this.bucket,
+            Bucket: this.configService.getOrThrow<string>(bucket),
             Key: key,
             Body: file.buffer,
             ContentType: file.mimetype,
@@ -55,9 +77,12 @@ export class s3ManagerService {
         return key;
     }
 
-    async deleteFile(key: string): Promise<void> {
+    async deleteFile(
+        key: string,
+        bucket: BucketSetting = 'AWS_IDENTITIES_BUCKET',
+    ): Promise<void> {
         const command = new DeleteObjectCommand({
-            Bucket: this.bucket,
+            Bucket: this.configService.getOrThrow<string>(bucket),
             Key: key,
         });
 

@@ -1,15 +1,33 @@
-import { Injectable } from '@nestjs/common';
-import { InjectModel } from '@nestjs/sequelize';
+import {
+    BadRequestException,
+    Injectable,
+    Logger,
+    NotFoundException,
+} from '@nestjs/common';
+import { InjectConnection, InjectModel } from '@nestjs/sequelize';
+import { Sequelize } from 'sequelize-typescript';
 import { User } from './user.model.js';
 import { PaginationFilterDto } from '../pagination/pagination.js';
 import { type Transaction } from 'sequelize';
 import { type UserDto } from './dto/user.dto.js';
-import bcrypt from 'bcryptjs';
-import { UserRole } from './enums/user-role.enum.js';
+import { FileManagerService } from '../file/file-manager.service.js';
+import { s3ManagerService } from '../s3/s3-manager.service.js';
+
+const avatarBucket = 'AWS_AVATAR_BUCKET';
+const avatarUrlExpiration = 24 * 60 * 60;
+const managedAvatarKey =
+    /^avatars\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.(?:jpe?g|png)$/;
 
 @Injectable()
 export class UsersService {
-    constructor(@InjectModel(User) private readonly userModel: typeof User) {}
+    private readonly logger = new Logger(UsersService.name);
+
+    constructor(
+        @InjectModel(User) private readonly userModel: typeof User,
+        @InjectConnection() private readonly sequelize: Sequelize,
+        private readonly storage: s3ManagerService,
+        private readonly files: FileManagerService,
+    ) {}
 
     async findAll(paginationfilter: PaginationFilterDto): Promise<User[]> {
         return this.userModel.findAll({
@@ -42,7 +60,7 @@ export class UsersService {
         });
     }
 
-    async create(user: UserDto): Promise<User> {
+    async create(user: UserDto & { avatarKey?: string }): Promise<User> {
         return this.userModel.create({
             ...user,
             passwordHash: await this.hashPassword(user.password),
@@ -60,10 +78,81 @@ export class UsersService {
     }
 
     async delete(id: number): Promise<boolean> {
-        const deletedRows = await this.userModel.destroy({
-            where: { id },
+        const deleted = await this.sequelize.transaction(
+            async (transaction) => {
+                const user = await this.findForUpdate(id, transaction);
+                if (!user) return null;
+                await user.destroy({ transaction });
+                return user;
+            },
+        );
+        if (deleted) await this.cleanAvatar(deleted.avatarKey);
+        return deleted !== null;
+    }
+
+    async uploadAvatar(id: number, file: Express.Multer.File | undefined) {
+        if (!file || !['image/jpeg', 'image/png'].includes(file.mimetype)) {
+            throw new BadRequestException('Une photo JPEG ou PNG est requise');
+        }
+        await this.files.verifyFileFormat(file);
+        const avatarKey = await this.storage.uploadFile(file, avatarBucket);
+        let avatarUrl: string;
+        let previousKey: string | null;
+        try {
+            avatarUrl = await this.storage.signDownloadUrl(
+                avatarKey,
+                avatarBucket,
+                avatarUrlExpiration,
+            );
+            previousKey = await this.setAvatarKey(id, avatarKey);
+        } catch (error) {
+            await this.cleanAvatar(avatarKey);
+            throw error;
+        }
+        await this.cleanAvatar(previousKey);
+        return { avatarUrl };
+    }
+
+    async getAvatarUrl(key: string | null): Promise<string | null> {
+        if (!key || !managedAvatarKey.test(key)) return null;
+        return this.storage.signDownloadUrl(
+            key,
+            avatarBucket,
+            avatarUrlExpiration,
+        );
+    }
+
+    async deleteAvatar(id: number): Promise<void> {
+        await this.cleanAvatar(await this.setAvatarKey(id, null));
+    }
+
+    private setAvatarKey(
+        id: number,
+        key: string | null,
+    ): Promise<string | null> {
+        return this.sequelize.transaction(async (transaction) => {
+            const user = await this.findForUpdate(id, transaction);
+            if (!user) throw new NotFoundException('Utilisateur introuvable');
+            const previousKey = user.avatarKey;
+            await user.update({ avatarKey: key }, { transaction });
+            return previousKey;
         });
-        return deletedRows > 0;
+    }
+
+    private findForUpdate(id: number, transaction: Transaction) {
+        return this.userModel.findByPk(id, {
+            transaction,
+            lock: transaction.LOCK.UPDATE,
+        });
+    }
+
+    private async cleanAvatar(key: string | null): Promise<void> {
+        if (!key || !managedAvatarKey.test(key)) return;
+        try {
+            await this.storage.deleteFile(key, avatarBucket);
+        } catch {
+            this.logger.error(`Impossible de supprimer la photo ${key}`);
+        }
     }
 
     async hashPassword(password: string): Promise<string> {

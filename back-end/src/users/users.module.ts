@@ -4,10 +4,16 @@ import { UsersController } from './users.controller.js';
 import { User } from './user.model.js';
 import { SequelizeModule } from '@nestjs/sequelize';
 import { AuthModule } from '../auth/auth.module.js';
+import { FileManagerService } from '../file/file-manager.service.js';
+import { S3Module } from '../s3/s3.module.js';
 
 @Module({
-    imports: [SequelizeModule.forFeature([User]), forwardRef(() => AuthModule)],
-    providers: [UsersService],
+    imports: [
+        SequelizeModule.forFeature([User]),
+        forwardRef(() => AuthModule),
+        S3Module,
+    ],
+    providers: [UsersService, FileManagerService],
     exports: [UsersService],
     controllers: [UsersController],
 })

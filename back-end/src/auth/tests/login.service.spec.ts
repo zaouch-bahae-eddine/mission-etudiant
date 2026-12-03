@@ -31,14 +31,13 @@ describe('LoginService', () => {
         if (user) await usersService.delete(user.id);
     });
 
-    it('signs an access token with the user ID and role for 15 minutes', async () => {
+    it('signs an access token with the user ID for 15 minutes', async () => {
         const { accessToken } = await loginService.login(user.email, password);
         const payload = await jwt.verifyAsync(accessToken);
 
         expect(payload).toMatchObject({
             sub: user.id,
             type: 'access',
-            role: user.role,
         });
         expect(payload.exp - payload.iat).toBe(15 * 60);
     });
