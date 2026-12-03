@@ -6,7 +6,6 @@ import { Test } from '@nestjs/testing';
 import { type Job } from 'bullmq';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import scribe from 'scribe.js-ocr';
 import request from 'supertest';
 import { vi } from 'vitest';
 import { s3ManagerService } from '../../../s3/s3-manager.service.js';
@@ -25,7 +24,7 @@ describe('StudentController verification (HTTP)', () => {
     const path = '/students/verify/identity';
     const identityName = 'LeJobEtudiant_SPECIMEN_MRZ_TD1.png';
     const certificateName = 'Certificat_scolarite_LeJobEtudiant_SPECIMEN.pdf';
-    const ocrDataDirectory = process.env.VERIFICATION_OCR_DATA_DIR;
+    const liveOcrUrl = process.env.VERIFICATION_TEST_OCR_API_URL;
     const storedFiles = new Map<string, Buffer>();
     let app: INestApplication;
     let jwt: JwtService;
@@ -75,6 +74,7 @@ describe('StudentController verification (HTTP)', () => {
         add.mockReset();
         add.mockResolvedValue(undefined);
         vi.stubEnv('STUDENT_MRZ_ENABLED', 'true');
+        vi.stubEnv('OCR_API_URL', 'http://ocr-api:8000/');
         student = await usersService.create({
             firstName: 'Bahae Eddine',
             lastName: 'Zaouch',
@@ -222,22 +222,20 @@ describe('StudentController verification (HTTP)', () => {
                 ),
         ].join('\n');
         return vi
-            .spyOn(scribe, 'openDocument')
-            .mockImplementation(async (input) => ({
-                recognize: async () => {},
-                exportData: async () =>
-                    'imageFiles' in input
-                        ? mrz
-                        : [
-                              'Certificat de scolarité',
-                              'Établissement : LeJobEtudiant',
-                              'Prénom : Bahae Eddine',
-                              'Nom : ' + lastName,
-                              'Date du certificat : ' +
-                                  new Date().toISOString().slice(0, 10),
-                          ].join('\n'),
-                close: async () => {},
-            }));
+            .spyOn(globalThis, 'fetch')
+            .mockResolvedValueOnce(Response.json({ text: mrz }))
+            .mockResolvedValueOnce(
+                Response.json({
+                    text: [
+                        'Certificat de scolarité',
+                        'Établissement : LeJobEtudiant',
+                        'Prénom : Bahae Eddine',
+                        'Nom : ' + lastName,
+                        'Date du certificat : ' +
+                            new Date().toISOString().slice(0, 10),
+                    ].join('\n'),
+                }),
+            );
     }
 
     it('returns 401 without an access token', async () => {
@@ -272,12 +270,19 @@ describe('StudentController verification (HTTP)', () => {
             success: true,
             message: null,
         });
-        expect(recognize).toHaveBeenNthCalledWith(1, {
-            imageFiles: [Uint8Array.from(identity).buffer],
-        });
-        expect(recognize).toHaveBeenNthCalledWith(2, {
-            pdfFiles: [Uint8Array.from(certificate).buffer],
-        });
+        expect(recognize).toHaveBeenCalledTimes(2);
+        for (const [index, type, name, bytes] of [
+            [0, 'image/png', 'document.png', identity],
+            [1, 'application/pdf', 'document.pdf', certificate],
+        ] as const) {
+            const [url, options] = recognize.mock.calls[index];
+            expect(url).toBe('http://ocr-api:8000/ocr');
+            expect(options?.method).toBe('POST');
+            const file = (options?.body as FormData).get('file') as File;
+            expect(file.name).toBe(name);
+            expect(file.type).toBe(type);
+            expect(Buffer.from(await file.arrayBuffer())).toEqual(bytes);
+        }
         await expectStoredDecision(body.verificationId, 'VERIFIED', true);
     });
 
@@ -292,22 +297,28 @@ describe('StudentController verification (HTTP)', () => {
         await expectStoredDecision(body.verificationId, 'MANUAL_REVIEW', false);
     });
 
-    it('retains documents when OCR fails', async () => {
-        vi.spyOn(scribe, 'openDocument').mockRejectedValueOnce(
-            new Error('OCR unavailable'),
-        );
-        const { body } = await submitSpecimens().expect(HttpStatus.CREATED);
+    it.each([
+        ['an HTTP error', () => new Response(null, { status: 503 })],
+        ['a malformed response', () => Response.json({ text: null })],
+    ] as const)(
+        'retains documents when OCR returns %s',
+        async (_label, response) => {
+            vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(response());
+            const { body } = await submitSpecimens().expect(HttpStatus.CREATED);
 
-        expect(await processSubmittedJob(body.verificationId)).toMatchObject({
-            status: 'TECHNICAL_ERROR',
-            success: false,
-        });
-        await expectStoredDecision(
-            body.verificationId,
-            'TECHNICAL_ERROR',
-            false,
-        );
-    });
+            expect(
+                await processSubmittedJob(body.verificationId),
+            ).toMatchObject({
+                status: 'TECHNICAL_ERROR',
+                success: false,
+            });
+            await expectStoredDecision(
+                body.verificationId,
+                'TECHNICAL_ERROR',
+                false,
+            );
+        },
+    );
 
     it('rolls back the request and removes uploaded files when saving documents fails', async () => {
         vi.spyOn(documents, 'create').mockRejectedValueOnce(
@@ -322,54 +333,27 @@ describe('StudentController verification (HTTP)', () => {
         ).toBe(0);
     });
 
-    // Optional local directory containing eng.traineddata and fra.traineddata.
-    it.skipIf(!ocrDataDirectory)(
-        'reads the PDF and rejects the specimen MRZ with real OCR',
+    it.skipIf(!liveOcrUrl)(
+        'reads the specimen certificate with the OCR API',
         async () => {
-            const originalDirectory = process.cwd();
-            process.chdir(ocrDataDirectory!);
-            try {
-                const pdf = await scribe.openDocument({
-                    pdfFiles: [Uint8Array.from(certificate).buffer],
-                });
-                try {
-                    await pdf.recognize({
-                        langs: ['fra', 'eng'],
-                        ocrPages: 'all',
-                        usePDFText: {
-                            native: { main: false, supp: false },
-                            ocr: { main: false, supp: false },
-                        },
-                    });
-                    expect(await pdf.exportData('txt')).toMatch(
-                        /certificat de scolarit/i,
-                    );
-                } finally {
-                    await pdf.close();
-                }
-                const { body } = await submitSpecimens().expect(
-                    HttpStatus.CREATED,
-                );
-                expect(
-                    await processSubmittedJob(body.verificationId),
-                ).toMatchObject({
-                    status: 'REJECTED',
-                    success: false,
-                    message: expect.stringContaining('MRZ'),
-                });
-                await expectStoredDecision(
-                    body.verificationId,
-                    'REJECTED',
-                    true,
-                );
-            } finally {
-                try {
-                    await scribe.terminate();
-                } finally {
-                    process.chdir(originalDirectory);
-                }
-            }
+            const form = new FormData();
+            form.set(
+                'file',
+                new Blob([Uint8Array.from(certificate)], {
+                    type: 'application/pdf',
+                }),
+                certificateName,
+            );
+            const response = await fetch(new URL('/ocr', liveOcrUrl), {
+                method: 'POST',
+                body: form,
+                signal: AbortSignal.timeout(120_000),
+            });
+            expect(response.ok).toBe(true);
+            expect((await response.json()).text).toMatch(
+                /certificat de scolarit/i,
+            );
         },
-        60_000,
+        125_000,
     );
 });

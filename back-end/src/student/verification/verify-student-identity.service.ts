@@ -1,6 +1,5 @@
-import { Injectable, type OnApplicationShutdown } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { createCanvas, loadImage } from '@scribe.js/canvas';
 import { parse, type FieldRecords } from 'mrz';
 import { s3ManagerService } from '../../s3/s3-manager.service.js';
 import { UsersService } from '../../users/users.service.js';
@@ -8,7 +7,13 @@ import { type VerificationDocument } from './verification-document.model.js';
 import { type VerificationStatus } from './student-verification.model.js';
 import { StudentVerificationRepository } from './student-verification.repository.js';
 import { VerificationDocumentRepository } from './verification-document.repository.js';
-import scribe from 'scribe.js-ocr';
+
+const ocrContentTypes = {
+    jpg: 'image/jpeg',
+    jpeg: 'image/jpeg',
+    png: 'image/png',
+    pdf: 'application/pdf',
+} satisfies Record<VerificationDocument['fileExtension'], string>;
 
 type Decision = {
     status: 'VERIFIED' | 'REJECTED' | 'MANUAL_REVIEW' | 'TECHNICAL_ERROR';
@@ -16,9 +21,7 @@ type Decision = {
 };
 
 @Injectable()
-export class VerifyStudentIdentityService implements OnApplicationShutdown {
-    private ocr?: Promise<(typeof import('scribe.js-ocr'))['default']>;
-
+export class VerifyStudentIdentityService {
     constructor(
         private readonly studentVerificationRepo: StudentVerificationRepository,
         private readonly verificationdocument: VerificationDocumentRepository,
@@ -95,13 +98,6 @@ export class VerifyStudentIdentityService implements OnApplicationShutdown {
         user: { firstName: string; lastName: string },
         now: Date,
     ): Promise<Decision> {
-        // 2. pour les documents IDENTITY_DOCUMENT qui sont des image
-        // utilise s3manager service pour les recupérer les transformer d'objet aws to image lisible par scribe.js-ocr
-        // retrouve les info suivate:
-        // {firstName; lastName; mrz; Birthday; expirationDate; sexe;}
-        // si expirationDate est dépasser rejeter le studentVerification (status) supprimer les object aws et delete8at pour documentVerification
-        // rejeter avec motif de date expiré dans le motif
-        // verifier le mrz avec mrz bibliothéque rejet avec motif document invalide si probléme
         const images = documents.filter(
             ({ documentType, fileExtension }) =>
                 documentType === 'IDENTITY_DOCUMENT' && fileExtension !== 'pdf',
@@ -122,14 +118,9 @@ export class VerifyStudentIdentityService implements OnApplicationShutdown {
         const identities: FieldRecords[] = [];
         for (const image of images) {
             const bytes = await this.storage.downloadFile(image.objectKey);
-            const fields =
-                readMrz(await this.readText(bytes, image.fileExtension)) ??
-                readMrz(
-                    await this.readText(
-                        await preprocessIdentityImage(bytes),
-                        'png',
-                    ),
-                );
+            const fields = readMrz(
+                await this.readText(bytes, image.fileExtension),
+            );
             if (fields) identities.push(fields);
         }
         const [identity] = identities;
@@ -155,9 +146,6 @@ export class VerifyStudentIdentityService implements OnApplicationShutdown {
             return { status: 'REJECTED', reason: 'Document d’identité expiré' };
         }
 
-        // 3. pour le document SCHOOL_CERTIFICATE pdf utilise s3manager service pour les recupérer et le convertire en pdf pour retrouver les info parscribe.js-ocr
-        // info a sortire {etablisement, dateCertificat, firstName, lastName}
-        // date certif dois pas depacé une ancienté de 3 mois de la date du jour acctuel
         const certificate = readCertificate(
             await this.readText(
                 await this.storage.downloadFile(certificates[0].objectKey),
@@ -213,28 +201,32 @@ export class VerifyStudentIdentityService implements OnApplicationShutdown {
 
     private async readText(
         bytes: ArrayBuffer,
-        fileExtension: string,
+        fileExtension: VerificationDocument['fileExtension'],
     ): Promise<string> {
-        // Initialise Scribe au premier usage et partage son moteur entre les lectures.
-        const input =
-            fileExtension === 'pdf'
-                ? { pdfFiles: [bytes] }
-                : { imageFiles: [bytes] };
-        const page = await scribe.openDocument(input);
-        try {
-            // Le contrôle porte sur le rendu des pages. Les couches de texte du PDF sont ignorées.
-            await page.recognize({
-                langs: ['eng'],
-                ocrPages: 'all',
-                usePDFText: {
-                    native: { main: false, supp: false },
-                    ocr: { main: false, supp: false },
-                },
-            });
-            return await page.exportData('txt');
-        } finally {
-            await scribe.terminate();
+        const baseUrl =
+            this.config.get<string>('OCR_API_URL') || 'http://127.0.0.1:8000';
+        const form = new FormData();
+        form.set(
+            'file',
+            new Blob([bytes], { type: ocrContentTypes[fileExtension] }),
+            'document.' + fileExtension,
+        );
+
+        const response = await fetch(baseUrl.replace(/\/+$/, '') + '/ocr', {
+            method: 'POST',
+            body: form,
+            signal: AbortSignal.timeout(120_000),
+            redirect: 'error',
+        });
+        if (!response.ok) {
+            throw new Error('OCR API returned HTTP ' + response.status);
         }
+
+        const result: { text?: unknown } | null = await response.json();
+        if (typeof result?.text !== 'string') {
+            throw new Error('Invalid OCR API response');
+        }
+        return result.text;
     }
 
     private async recordDecision(id: number, { status, reason }: Decision) {
@@ -255,27 +247,6 @@ export class VerifyStudentIdentityService implements OnApplicationShutdown {
             await this.verificationdocument.delete({ id: document.id });
         }
     }
-
-    async onApplicationShutdown(): Promise<void> {
-        // Libère les workers OCR si le moteur a été chargé pendant l’exécution.
-        const scribe = await this.ocr?.catch(() => undefined);
-        await scribe?.terminate();
-    }
-}
-
-async function preprocessIdentityImage(bytes: ArrayBuffer): Promise<ArrayBuffer> {
-    const image = await loadImage(Buffer.from(bytes));
-    const scale = Math.min(2, 1600 / Math.max(image.width, image.height));
-    const width = Math.max(1, Math.round(image.width * scale));
-    const height = Math.max(1, Math.round(image.height * scale));
-    const margin = 12;
-    const canvas = createCanvas(width + 2 * margin, height + 2 * margin);
-    const context = canvas.getContext('2d');
-    context.fillStyle = '#fff';
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    context.filter = 'grayscale(100%) contrast(125%)';
-    context.drawImage(image, margin, margin, width, height);
-    return Uint8Array.from(canvas.toBuffer('image/png')).buffer;
 }
 
 function readMrz(text: string): FieldRecords | undefined {

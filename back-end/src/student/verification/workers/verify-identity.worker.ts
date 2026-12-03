@@ -5,7 +5,6 @@ import { InternalServerErrorException } from '@nestjs/common';
 import { StudentVerificationRepository } from '../student-verification.repository.js';
 import { VERIFY_IDENTITY_QUEUE } from '../student-verification.module.js';
 
-// Scribe has process-wide OCR state and is terminated after each read.
 @Processor(VERIFY_IDENTITY_QUEUE, { concurrency: 5 })
 export class VerifyIdentityWorker extends WorkerHost {
     constructor(
