@@ -5,7 +5,7 @@ services:
     container_name: ocr-service
 
     ports:
-      - "127.0.0.1:8000:8000"
+      - "127.0.0.1:8001:8001"
 
     volumes:
       - ./app:/app/app
@@ -19,7 +19,7 @@ services:
     command: >
       python -m uvicorn app.main:app
       --host 0.0.0.0
-      --port 8000
+      --port 8001
       --reload
 
 volumes:
