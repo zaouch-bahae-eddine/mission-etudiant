@@ -14,7 +14,6 @@ import {
     Post,
     Put,
     Query,
-    StreamableFile,
     UploadedFile,
     UseGuards,
     UseInterceptors,
@@ -41,13 +40,14 @@ export class UsersController {
 
     @Get('me')
     @UseGuards(JwtAuthGuard)
-    getProfile(@CurrentUser() user: User | null) {
+    @Header('Cache-Control', 'private, no-store')
+    async getProfile(@CurrentUser() user: User | null) {
         if (!user) throw new UnauthorizedException();
         return {
             firstName: user.firstName,
             lastName: user.lastName,
             email: user.email,
-            avatarKey: user.avatarKey,
+            avatarUrl: await this.usersService.getAvatarUrl(user.avatarKey),
         };
     }
 
@@ -63,16 +63,6 @@ export class UsersController {
         @UploadedFile() file: Express.Multer.File | undefined,
     ) {
         return this.usersService.uploadAvatar(user.id, file);
-    }
-
-    @Get('me/avatar')
-    @UseGuards(JwtAuthGuard)
-    @Header('Cache-Control', 'private, no-store')
-    async downloadAvatar(@CurrentUser() user: User) {
-        const { buffer, contentType } = await this.usersService.downloadAvatar(
-            user.avatarKey,
-        );
-        return new StreamableFile(buffer, { type: contentType });
     }
 
     @Delete('me/avatar')

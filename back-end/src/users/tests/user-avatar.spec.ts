@@ -37,7 +37,9 @@ describe('User avatar (HTTP, PostgreSQL and S3)', () => {
 
         try {
             await http.put(path).expect(401);
-            await http.get(path).set('Authorization', bearer).expect(404);
+            const profile = () =>
+                http.get('/users/me').set('Authorization', bearer).expect(200);
+            expect((await profile()).body).toMatchObject({ avatarUrl: null });
             await http.put(path).set('Authorization', bearer).expect(400);
             await http
                 .put(path)
@@ -57,27 +59,26 @@ describe('User avatar (HTTP, PostgreSQL and S3)', () => {
                         contentType: 'image/png',
                     })
                     .expect(200);
-            const first = (await upload()).body.avatarKey;
+            const uploaded = (await upload()).body;
+            expect(uploaded).not.toHaveProperty('avatarKey');
+            expect(new URL(uploaded.avatarUrl).searchParams.get('X-Amz-Expires'))
+                .toBe('86400');
+            const first = (await users.findOne(user.id))!.avatarKey!;
             expect(first).toMatch(/^avatars\/.*\.png$/);
-            expect((await users.findOne(user.id))?.avatarKey).toBe(first);
             expect(
                 Buffer.from(
                     await storage.downloadFile(first, 'AWS_AVATAR_BUCKET'),
                 ),
             ).toEqual(png);
-            await http
-                .get('/users/me')
-                .set('Authorization', bearer)
-                .expect(200)
-                .expect(({ body }) => expect(body.avatarKey).toBe(first));
-            const download = await http
-                .get(path)
-                .set('Authorization', bearer)
-                .expect(200)
-                .expect('Content-Type', /image\/png/);
-            expect(download.body).toEqual(png);
+            const profileBody = (await profile()).body;
+            expect(profileBody).not.toHaveProperty('avatarKey');
+            const download = await fetch(profileBody.avatarUrl);
+            expect(download.status).toBe(200);
+            expect(download.headers.get('Content-Type')).toMatch(/image\/png/);
+            expect(Buffer.from(await download.arrayBuffer())).toEqual(png);
 
-            const second = (await upload()).body.avatarKey;
+            await upload();
+            const second = (await users.findOne(user.id))!.avatarKey!;
             expect(second).not.toBe(first);
             await expect(
                 storage.downloadFile(first, 'AWS_AVATAR_BUCKET'),
@@ -85,7 +86,7 @@ describe('User avatar (HTTP, PostgreSQL and S3)', () => {
 
             await http.delete(path).set('Authorization', bearer).expect(204);
             expect((await users.findOne(user.id))?.avatarKey).toBeNull();
-            await http.get(path).set('Authorization', bearer).expect(404);
+            expect((await profile()).body).toMatchObject({ avatarUrl: null });
             await expect(
                 storage.downloadFile(second, 'AWS_AVATAR_BUCKET'),
             ).rejects.toMatchObject({ name: 'NoSuchKey' });

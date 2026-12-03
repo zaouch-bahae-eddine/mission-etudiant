@@ -6,6 +6,8 @@ export class User extends Model {
         const values = super.toJSON() as Record<string, unknown>;
         delete values.passwordHash;
         delete values.password_hash;
+        delete values.avatarKey;
+        delete values.avatar_key;
         return values;
     }
 

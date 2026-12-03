@@ -4,6 +4,7 @@ import {
     PutObjectCommand,
     S3Client,
 } from '@aws-sdk/client-s3';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { extname } from 'path';
@@ -45,6 +46,17 @@ export class s3ManagerService {
         );
         if (!Body) throw new Error('Missing S3 object body');
         return Uint8Array.from(await Body.transformToByteArray()).buffer;
+    }
+
+    signDownloadUrl(key: string, bucket: BucketSetting, expiresIn: number) {
+        return getSignedUrl(
+            this.s3Client,
+            new GetObjectCommand({
+                Bucket: this.configService.getOrThrow<string>(bucket),
+                Key: key,
+            }),
+            { expiresIn },
+        );
     }
 
     async uploadFile(

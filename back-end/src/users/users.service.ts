@@ -14,6 +14,7 @@ import { FileManagerService } from '../file/file-manager.service.js';
 import { s3ManagerService } from '../s3/s3-manager.service.js';
 
 const avatarBucket = 'AWS_AVATAR_BUCKET';
+const avatarUrlExpiration = 24 * 60 * 60;
 const managedAvatarKey =
     /^avatars\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.(?:jpe?g|png)$/;
 
@@ -95,34 +96,30 @@ export class UsersService {
         }
         await this.files.verifyFileFormat(file);
         const avatarKey = await this.storage.uploadFile(file, avatarBucket);
+        let avatarUrl: string;
         let previousKey: string | null;
         try {
+            avatarUrl = await this.storage.signDownloadUrl(
+                avatarKey,
+                avatarBucket,
+                avatarUrlExpiration,
+            );
             previousKey = await this.setAvatarKey(id, avatarKey);
         } catch (error) {
             await this.cleanAvatar(avatarKey);
             throw error;
         }
         await this.cleanAvatar(previousKey);
-        return { avatarKey };
+        return { avatarUrl };
     }
 
-    async downloadAvatar(key: string | null) {
-        if (!key || !managedAvatarKey.test(key)) {
-            throw new NotFoundException('Photo introuvable');
-        }
-        try {
-            return {
-                buffer: Buffer.from(
-                    await this.storage.downloadFile(key, avatarBucket),
-                ),
-                contentType: key.endsWith('.png') ? 'image/png' : 'image/jpeg',
-            };
-        } catch (error) {
-            if (error instanceof Error && error.name === 'NoSuchKey') {
-                throw new NotFoundException('Photo introuvable');
-            }
-            throw error;
-        }
+    async getAvatarUrl(key: string | null): Promise<string | null> {
+        if (!key || !managedAvatarKey.test(key)) return null;
+        return this.storage.signDownloadUrl(
+            key,
+            avatarBucket,
+            avatarUrlExpiration,
+        );
     }
 
     async deleteAvatar(id: number): Promise<void> {
