@@ -75,7 +75,6 @@ class OCRService:
                         result["rec_boxes"]
                     )
                 ]
-            extractor = ResidencePermitExtractor()
-            identity_card_data = extractor.extract(blocks)
+            identity_card_data = ResidencePermitExtractor().extract(blocks)
         
         return identity_card_data

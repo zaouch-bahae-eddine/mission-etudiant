@@ -12,5 +12,4 @@ class IdentityData:
         self.expiration_date = data.get("expiration_date")
         self.personal_number = data.get("personal_number")
         self.type_of_permit = data.get("type_of_permit")
-        self.personal_number = data.get("personal_number")
-        self.type_of_permit = data.get("type_of_permit")
+        self.mrz_lines = data.get("mrz_lines")
