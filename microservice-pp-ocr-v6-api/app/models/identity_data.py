@@ -1,0 +1,16 @@
+class IdentityData:
+    def __init__(self, data: dict):
+        self.first_name = data.get("first_name")
+        self.last_name = data.get("last_name")
+        self.date_of_birth = data.get("date_of_birth")
+        self.nationality = data.get("nationality")
+        self.sex = data.get("sex")
+        self.document_type = data.get("document_type")
+        self.document_number = data.get("document_number")
+        self.issuing_country = data.get("issuing_country")
+        self.issue_date = data.get("issue_date")
+        self.expiration_date = data.get("expiration_date")
+        self.personal_number = data.get("personal_number")
+        self.type_of_permit = data.get("type_of_permit")
+        self.personal_number = data.get("personal_number")
+        self.type_of_permit = data.get("type_of_permit")

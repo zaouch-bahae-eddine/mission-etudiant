@@ -54,3 +54,39 @@ def extract_text(
         return request.app.state.ocr_service.extract(
             str(file_path)
         )
+
+@router.post("identity-card/viz")
+def extract_identity_card_text(
+    request: Request,
+    file: UploadFile = File(...)
+):
+    extension = ALLOWED_FORMATS.get(file.content_type)
+
+    if extension is None:
+        raise HTTPException(
+            status_code=415,
+            detail="Unsupported file format"
+        )
+
+    content = file.file.read(MAX_FILE_SIZE + 1)
+
+    if len(content) > MAX_FILE_SIZE:
+        raise HTTPException(
+            status_code=413,
+            detail="File too large"
+        )
+
+    if not content:
+        raise HTTPException(
+            status_code=400,
+            detail="Empty file"
+        )
+
+    with TemporaryDirectory() as temp_dir:
+        file_path = Path(temp_dir) / f"document{extension}"
+
+        file_path.write_bytes(content)
+
+        return request.app.state.ocr_service.extract_identity_card(
+            str(file_path)
+        )
