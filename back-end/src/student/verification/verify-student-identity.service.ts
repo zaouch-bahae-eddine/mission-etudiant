@@ -15,6 +15,33 @@ const ocrContentTypes = {
     pdf: 'application/pdf',
 } satisfies Record<VerificationDocument['fileExtension'], string>;
 
+type OcrIdentityCardResponseType = {
+    first_name: string;
+    last_name: string;
+    date_of_birth: string;
+    nationality: string;
+    sex: string;
+    document_type: string;
+    document_number: string;
+    issuing_country: string;
+    issue_date: string;
+    expiration_date: string;
+    personal_number: string;
+    type_of_permit: string;
+    mrz_lines: string[];
+};
+
+type OcrResponseType = {
+    text: string;
+    page_count: number;
+    pages: {
+        page: number;
+        text: string;
+        lines: { text: string; confidence: number };
+    };
+    processing_time_ms: number;
+};
+
 type Decision = {
     status: 'VERIFIED' | 'REJECTED' | 'MANUAL_REVIEW' | 'TECHNICAL_ERROR';
     reason: string | null;
@@ -24,7 +51,7 @@ type Decision = {
 export class VerifyStudentIdentityService {
     constructor(
         private readonly studentVerificationRepo: StudentVerificationRepository,
-        private readonly verificationdocument: VerificationDocumentRepository,
+        private readonly verificationdocumentRepo: VerificationDocumentRepository,
         private readonly storage: s3ManagerService,
         private readonly users: UsersService,
         private readonly config: ConfigService,
@@ -37,8 +64,6 @@ export class VerifyStudentIdentityService {
     async verify(
         studentVerificationId: number,
     ): Promise<VerificationStatus | null> {
-        // 1. recupére les verification document de studentVerificationId s'il est en status pending
-        // La mise à jour conditionnelle réserve la demande à un seul appel et incrémente le compteur de tentatives.
         const verification = await this.studentVerificationRepo.claim(
             studentVerificationId,
         );
@@ -52,7 +77,7 @@ export class VerifyStudentIdentityService {
             ) {
                 // Un nouvel appel reprend le nettoyage interrompu sans relancer l’OCR.
                 await this.cleanUp(
-                    await this.verificationdocument.findActiveByVerificationId(
+                    await this.verificationdocumentRepo.findActiveByVerificationId(
                         studentVerificationId,
                     ),
                 );
@@ -60,18 +85,11 @@ export class VerifyStudentIdentityService {
             return previous?.status ?? null;
         }
 
-        if (this.config.get<string>('STUDENT_MRZ_ENABLED') !== 'true') {
-            return this.recordDecision(studentVerificationId, {
-                status: 'MANUAL_REVIEW',
-                reason: 'Vérification manuelle des justificatifs requise',
-            });
-        }
-
         let documents: VerificationDocument[];
         let decision: Decision;
         try {
             documents =
-                await this.verificationdocument.findActiveByVerificationId(
+                await this.verificationdocumentRepo.findActiveByVerificationId(
                     studentVerificationId,
                 );
             const user = await this.users.findOne(Number(verification.userId));
@@ -98,7 +116,7 @@ export class VerifyStudentIdentityService {
         user: { firstName: string; lastName: string },
         now: Date,
     ): Promise<Decision> {
-        const images = documents.filter(
+        const identityDocuments = documents.filter(
             ({ documentType, fileExtension }) =>
                 documentType === 'IDENTITY_DOCUMENT' && fileExtension !== 'pdf',
         );
@@ -107,7 +125,7 @@ export class VerifyStudentIdentityService {
                 documentType === 'SCHOOL_CERTIFICATE' &&
                 fileExtension === 'pdf',
         );
-        if (images.length === 0 || certificates.length !== 1) {
+        if (identityDocuments.length === 0 || certificates.length !== 1) {
             return {
                 status: 'MANUAL_REVIEW',
                 reason: 'Pièces manquantes ou format inattendu',
@@ -115,91 +133,150 @@ export class VerifyStudentIdentityService {
         }
 
         // Plusieurs photos peuvent représenter le recto et le verso. Une seule peut contenir la MRZ.
-        const identities: FieldRecords[] = [];
-        for (const image of images) {
-            const bytes = await this.storage.downloadFile(image.objectKey);
-            const fields = readMrz(
-                await this.readText(bytes, image.fileExtension),
+        let identities: OcrIdentityCardResponseType[] = [];
+        for (const identityDocument of identityDocuments) {
+            const bytes = await this.storage.downloadFile(
+                identityDocument.objectKey,
+            );
+            const fields = await this.getOcrForIdentityDocument(
+                bytes,
+                identityDocument.fileExtension,
             );
             if (fields) identities.push(fields);
         }
-        const [identity] = identities;
-        if (!identity)
-            return {
-                status: 'REJECTED',
-                reason: 'Document d’identité invalide (MRZ)',
-            };
-        if (
-            identities.some(
-                ({ documentNumber }) =>
-                    documentNumber !== identity.documentNumber,
-            )
-        ) {
-            return {
-                status: 'MANUAL_REVIEW',
-                reason: 'Documents d\'identité différents',
-            };
-        }
-        const expiration = mrzExpiration(identity.expirationDate, now);
-        const today = isoDate(now);
-        if (expiration && expiration < today) {
-            return { status: 'REJECTED', reason: 'Document d’identité expiré' };
-        }
+        const [recto, verso] = identities;
 
         const certificate = readCertificate(
-            await this.readText(
+            await this.getOcrText(
                 await this.storage.downloadFile(certificates[0].objectKey),
                 'pdf',
             ),
+            recto.first_name,
+            recto.last_name,
         );
-        if (certificate.date && certificate.date < threeMonthsAgo(now)) {
+
+        if (certificate.firstName === '' || certificate.lastName === '') {
+            return {
+                status: 'REJECTED',
+                reason: 'Certificat de scolarité sans nom ou prénom',
+            };
+        }
+        if (!certificate.date || certificate.date < threeMonthsAgo(now)) {
             return {
                 status: 'REJECTED',
                 reason: 'Certificat de scolarité de plus de trois mois',
             };
         }
 
-        // 4. verification de chérence :
-        // verifier firstName du user avec cele de IDENTITY_DOCUMENT et SCHOOL_CERTIFICATE avec une marge d'erreur de 2
-        // date de néssance et sex
-        const namesMatch =
-            namesAgree(
-                user.firstName,
-                identity.firstName,
-                certificate.firstName,
-            ) &&
-            namesAgree(user.lastName, identity.lastName, certificate.lastName);
-        // Le compte ne stocke que les noms. La date de naissance et le sexe sont comparés
-        // à la MRZ si le certificat contient ces champs. Un champ présent mais illisible déclenche une revue.
-        const birthMatches =
-            identity.birthDate &&
-            (certificate.birthDate === undefined ||
-                certificate.birthDate?.slice(2).replaceAll('-', '') ===
-                    identity.birthDate);
-        const sexMatches =
-            (identity.sex === 'female' || identity.sex === 'male') &&
-            (certificate.sex === undefined || identity.sex === certificate.sex);
-
-        // si tout ok update student_verification to 'VERIFIED' et supprime les object ou si probleme de chérence MANUAL_REVIEW sans suppression des doc;
-        // si probleme de date d'expiration soit pour le identité ou certificat de scolratié rejet avec status 'REJECTED' et supression des doc
-        if (
-            !expiration ||
-            !certificate.institution ||
-            !certificate.date ||
-            certificate.date > today ||
-            !namesMatch ||
-            !birthMatches ||
-            !sexMatches
-        ) {
+        if (!namesAgree(
+            user.firstName,
+            recto.first_name,
+            certificate.firstName,
+        ) ||
+            !namesAgree(
+                user.lastName,
+                recto.last_name,
+                certificate.lastName,
+            )) {
             return {
-                status: 'MANUAL_REVIEW',
-                reason: 'Informations incomplètes ou incohérentes',
+                status: 'REJECTED',
+                reason: 'Nom ou prénom de votre compte ne correspond pas au certificat ou à la pièce d\'identité',
             };
         }
+        const mrzLines = recto?.mrz_lines ?? verso?.mrz_lines ?? [];
+        if(!mrzLines.length) {
+            return {
+                status: 'REJECTED',
+                reason: 'Pièce d\'identité sans zone MRZ lisible',
+            };
+        }
+        
+        const mrz = parse(mrzLines.join('\n')) as FieldRecords;
+        if (mrz.firstName !== recto.first_name || mrz.lastName !== recto.last_name) {
+            return {
+                status: 'REJECTED',
+                reason: 'Pièce d\'identité avec zone MRZ ne correspondant pas au nom ou prénom',
+            };
+        }
+
+        if (mrz.birthDate !== recto.date_of_birth) {
+            return {
+                status: 'REJECTED',
+                reason: 'Pièce d\'identité avec zone MRZ ne correspondant pas à la date de naissance',
+            };
+        }
+
+        if (mrz.documentNumber !== recto.document_number) {
+            return {
+                status: 'REJECTED',
+                reason: 'Pièce d\'identité avec zone MRZ ne correspondant pas au numéro de document',
+            };
+        }
+
+        if (mrz.expirationDate !== recto.expiration_date) {
+            return {
+                status: 'REJECTED',
+                reason: 'Pièce d\'identité avec zone MRZ ne correspondant pas à la date d\'expiration',
+            };
+        }
+
+        if (mrz.nationality !== recto.nationality) {
+            return {
+                status: 'REJECTED',
+                reason: 'Pièce d\'identité avec zone MRZ ne correspondant pas à la nationalité',
+            };
+        }
+
+        if (mrz.sex !== recto.sex) {
+            return {
+                status: 'REJECTED',
+                reason: 'Pièce d\'identité avec zone MRZ ne correspondant pas au sexe',
+            };
+        }
+
+        if (mrz.personalNumber !== recto.personal_number) {
+            return {
+                status: 'REJECTED',
+                reason: 'Pièce d\'identité avec zone MRZ ne correspondant pas au numéro personnel',
+            };
+        }
+
         return { status: 'VERIFIED', reason: null };
     }
 
-    private async readText(
+    private async getOcrForIdentityDocument(
+        bytes: ArrayBuffer,
+        fileExtension: VerificationDocument['fileExtension'],
+    ): Promise<OcrIdentityCardResponseType> {
+        const baseUrl =
+            this.config.get<string>('OCR_API_URL') || 'http://127.0.0.1:8000';
+        const form = new FormData();
+        form.set(
+            'file',
+            new Blob([bytes], { type: ocrContentTypes[fileExtension] }),
+            'identity-card-doc.' + fileExtension,
+        );
+
+        const response = await fetch(
+            baseUrl.replace(/\/+$/, '') + '/ocr/identity-card/viz',
+            {
+                method: 'POST',
+                body: form,
+                signal: AbortSignal.timeout(120_000),
+                redirect: 'error',
+            },
+        );
+
+        if (!response.ok) {
+            throw new Error('OCR API returned HTTP ' + response.status);
+        }
+
+        const result: OcrIdentityCardResponseType = await response.json();
+
+        return result;
+    }
+
+    private async getOcrText(
         bytes: ArrayBuffer,
         fileExtension: VerificationDocument['fileExtension'],
     ): Promise<string> {
@@ -218,14 +295,13 @@ export class VerifyStudentIdentityService {
             signal: AbortSignal.timeout(120_000),
             redirect: 'error',
         });
+
         if (!response.ok) {
             throw new Error('OCR API returned HTTP ' + response.status);
         }
 
-        const result: { text?: unknown } | null = await response.json();
-        if (typeof result?.text !== 'string') {
-            throw new Error('Invalid OCR API response');
-        }
+        const result: OcrResponseType = await response.json();
+
         return result.text;
     }
 
@@ -244,82 +320,13 @@ export class VerifyStudentIdentityService {
         for (const document of documents) {
             // Renseigne deleted_at après la suppression S3. En cas d’échec S3, la pièce reste à traiter.
             await this.storage.deleteFile(document.objectKey);
-            await this.verificationdocument.delete({ id: document.id });
-        }
-    }
-}
-
-function readMrz(text: string): FieldRecords | undefined {
-    // Repère des lignes consécutives aux dimensions des formats MRZ pris en charge.
-    // La bibliothèque valide ensuite le contenu et les chiffres de contrôle.
-    const lines = text
-        .toUpperCase()
-        .split(/\r?\n/)
-        .map((line) => line.replace(/\s/g, '').replace(/[‹«]/g, '<'));
-    for (const [count, width] of [
-        [3, 30],
-        [2, 44],
-        [2, 36],
-    ]) {
-        for (let index = 0; index <= lines.length - count; index++) {
-            const candidate = lines.slice(index, index + count);
-            if (
-                !candidate.every(
-                    (line) =>
-                        line.length === width && /^[A-Z0-9<]+$/.test(line),
-                )
-            )
-                continue;
-            try {
-                const result = parse(candidate);
-                if (result.valid)
-                    return {
-                        ...result.fields,
-                        documentNumber: result.documentNumber,
-                    };
-            } catch {
-                continue;
-            }
+            await this.verificationdocumentRepo.delete({ id: document.id });
         }
     }
 }
 
 function isoDate(date: Date): string {
     return date.toISOString().slice(0, 10);
-}
-
-function validDate(
-    year: number,
-    month: number,
-    day: number,
-): string | undefined {
-    // Vérifie que JavaScript n’a pas reporté une date impossible au mois suivant.
-    const value = [
-        String(year).padStart(4, '0'),
-        String(month).padStart(2, '0'),
-        String(day).padStart(2, '0'),
-    ].join('-');
-    const date = new Date(value);
-    return Number.isFinite(date.getTime()) && isoDate(date) === value
-        ? value
-        : undefined;
-}
-
-function mrzExpiration(
-    value: string | null | undefined,
-    now: Date,
-): string | undefined {
-    // La MRZ encode l’année sur deux chiffres. On retient l’année la plus proche de l’année en cours.
-    if (!value || !/^\d{6}$/.test(value)) return;
-    const year = now.getUTCFullYear();
-    let expirationYear = year - (year % 100) + Number(value.slice(0, 2));
-    if (expirationYear - year > 50) expirationYear -= 100;
-    if (year - expirationYear > 50) expirationYear += 100;
-    return validDate(
-        expirationYear,
-        Number(value.slice(2, 4)),
-        Number(value.slice(4)),
-    );
 }
 
 function threeMonthsAgo(now: Date): string {
@@ -334,90 +341,28 @@ function threeMonthsAgo(now: Date): string {
     return isoDate(cutoff);
 }
 
-const months = [
-    'janvier',
-    'fevrier',
-    'mars',
-    'avril',
-    'mai',
-    'juin',
-    'juillet',
-    'aout',
-    'septembre',
-    'octobre',
-    'novembre',
-    'decembre',
-];
-
-function frenchDate(value: string): string | undefined {
-    const numeric = value.match(/\b(\d{1,2})[./-](\d{1,2})[./-](\d{4})\b/);
-    if (numeric)
-        return validDate(
-            Number(numeric[3]),
-            Number(numeric[2]),
-            Number(numeric[1]),
-        );
-    const written = value.match(/\b(\d{1,2})(?:er)?\s+([a-z]+)\s+(\d{4})\b/);
-    if (written)
-        return validDate(
-            Number(written[3]),
-            months.indexOf(written[2]) + 1,
-            Number(written[1]),
-        );
-    const iso = value.match(/\b(\d{4})-(\d{2})-(\d{2})\b/);
-    if (iso) return validDate(Number(iso[1]), Number(iso[2]), Number(iso[3]));
-}
-
 function withoutAccents(value: string): string {
     return value.toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '');
 }
 
-function readCertificate(text: string) {
-    // Repère les libellés du certificat français et écarte les dates de délivrance ambiguës.
-    const normalized = withoutAccents(text);
-    const lines = normalized.split(/\r?\n/).map((line) => line.trim());
-    const issueDates = new Set(
-        lines.flatMap((line) => {
-            const label = line.match(
-                /^(?:date (?:du certificat|de delivrance|d['’]emission)\s*[:\-]?|(?:fait|delivre|etabli)(?:\s+a\b.*?)?\s+le\b|le\b)\s*(.+)$/,
-            );
-            const date = label && frenchDate(label[1]);
-            return date ? [date] : [];
-        }),
+function readCertificate(
+    text: string,
+    firstName: string,
+    lastName: string,
+): { firstName: string; lastName: string; date: string | undefined } {
+    const lines = text.split(/\r?\n/).map((line) => line.trim());
+    const firstNameCertificate =
+        lines.find((line) => line.toUpperCase().includes(firstName.toUpperCase())) ?? '';
+    const lastNameCertificate =
+        lines.find((line) => line.toUpperCase().includes(lastName.toUpperCase())) ?? '';
+    const dateLineCertificate = lines.find((line) =>
+        /\d{2}(-|\/)\d{2}(-|\/)\d{2,4}/.test(line),
     );
-    const sex = normalized
-        .match(/^[ \t]*sexe[ \t]*:[ \t]*([^\r\n]*)/m)?.[1]
-        ?.trim();
-    const birth = normalized.match(
-        /(?:date de naissance[ \t]*:|\bnee?[ \t]+le\b)[ \t]*([^\r\n]*)/,
-    )?.[1];
-    return {
-        institution:
-            /\b(?:certificat|attestation) de scolarite\b/.test(normalized) &&
-            (normalized.match(
-                /^[ \t]*(?:etablissement|universite|ecole)\s*:\s*([^\r\n]+)/m,
-            )?.[1] ??
-                lines.find((line) =>
-                    /^(?:universite|ecole|institut|lycee)\b\s+\p{L}/u.test(
-                        line,
-                    ),
-                )),
-        date: issueDates.size === 1 ? [...issueDates][0] : undefined,
-        firstName: normalized.match(/^[ \t]*prenoms?\s*:\s*([^\r\n]+)/m)?.[1],
-        lastName: normalized.match(
-            /^[ \t]*nom(?: de famille)?\s*:\s*([^\r\n]+)/m,
-        )?.[1],
-        birthDate:
-            birth === undefined ? undefined : (frenchDate(birth) ?? null),
-        sex:
-            sex === undefined
-                ? undefined
-                : /^(f|feminin)$/.test(sex)
-                  ? 'female'
-                  : /^(m|masculin)$/.test(sex)
-                    ? 'male'
-                    : null,
-    };
+    const date = dateLineCertificate
+        ? new Date(dateLineCertificate).toISOString().slice(0, 10)
+        : undefined;
+
+    return { firstName: firstNameCertificate, lastName: lastNameCertificate, date };
 }
 
 function namesAgree(
