@@ -1,10 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { parse, type FieldRecords } from 'mrz';
+import { parse } from 'mrz';
+import { z } from 'zod';
 import { s3ManagerService } from '../../s3/s3-manager.service.js';
 import { UsersService } from '../../users/users.service.js';
-import { type VerificationDocument } from './verification-document.model.js';
-import { type VerificationStatus } from './student-verification.model.js';
+import { type VerificationDocument as VerificationDocumentModel } from './verification-document.model.js';
+import { type VerificationStatus as VerificationStatusModel } from './student-verification.model.js';
 import { StudentVerificationRepository } from './student-verification.repository.js';
 import { VerificationDocumentRepository } from './verification-document.repository.js';
 
@@ -13,34 +14,21 @@ const ocrContentTypes = {
     jpeg: 'image/jpeg',
     png: 'image/png',
     pdf: 'application/pdf',
-} satisfies Record<VerificationDocument['fileExtension'], string>;
+} satisfies Record<VerificationDocumentModel['fileExtension'], string>;
 
-type OcrIdentityCardResponseType = {
-    first_name: string;
-    last_name: string;
-    date_of_birth: string;
-    nationality: string;
-    sex: string;
-    document_type: string;
-    document_number: string;
-    issuing_country: string;
-    issue_date: string;
-    expiration_date: string;
-    personal_number: string;
-    type_of_permit: string;
-    mrz_lines: string[];
-};
+const ocrIdentitySchema = z.object({
+    first_name: z.string().nullish(),
+    last_name: z.string().nullish(),
+    date_of_birth: z.string().nullish(),
+    expiration_date: z.string().nullish(),
+    document_number: z.string().nullish(),
+    nationality: z.string().nullish(),
+    sex: z.string().nullish(),
+    personal_number: z.string().nullish(),
+    mrz_lines: z.array(z.string()).nullish(),
+});
 
-type OcrResponseType = {
-    text: string;
-    page_count: number;
-    pages: {
-        page: number;
-        text: string;
-        lines: { text: string; confidence: number };
-    };
-    processing_time_ms: number;
-};
+const ocrTextSchema = z.object({ text: z.string() });
 
 type Decision = {
     status: 'VERIFIED' | 'REJECTED' | 'MANUAL_REVIEW' | 'TECHNICAL_ERROR';
@@ -51,7 +39,7 @@ type Decision = {
 export class VerifyStudentIdentityService {
     constructor(
         private readonly studentVerificationRepo: StudentVerificationRepository,
-        private readonly verificationdocumentRepo: VerificationDocumentRepository,
+        private readonly verificationDocumentRepo: VerificationDocumentRepository,
         private readonly storage: s3ManagerService,
         private readonly users: UsersService,
         private readonly config: ConfigService,
@@ -63,7 +51,7 @@ export class VerifyStudentIdentityService {
      */
     async verify(
         studentVerificationId: number,
-    ): Promise<VerificationStatus | null> {
+    ): Promise<VerificationStatusModel | null> {
         const verification = await this.studentVerificationRepo.claim(
             studentVerificationId,
         );
@@ -77,7 +65,7 @@ export class VerifyStudentIdentityService {
             ) {
                 // Un nouvel appel reprend le nettoyage interrompu sans relancer l’OCR.
                 await this.cleanUp(
-                    await this.verificationdocumentRepo.findActiveByVerificationId(
+                    await this.verificationDocumentRepo.findActiveByVerificationId(
                         studentVerificationId,
                     ),
                 );
@@ -85,11 +73,11 @@ export class VerifyStudentIdentityService {
             return previous?.status ?? null;
         }
 
-        let documents: VerificationDocument[];
+        let documents: VerificationDocumentModel[] = [];
         let decision: Decision;
         try {
             documents =
-                await this.verificationdocumentRepo.findActiveByVerificationId(
+                await this.verificationDocumentRepo.findActiveByVerificationId(
                     studentVerificationId,
                 );
             const user = await this.users.findOne(Number(verification.userId));
@@ -97,14 +85,22 @@ export class VerifyStudentIdentityService {
             decision = await this.review(documents, user, new Date());
         } catch {
             // Un échec de lecture est une erreur technique. Les pièces restent disponibles pour une reprise.
-            return this.recordDecision(studentVerificationId, {
+            decision = {
                 status: 'TECHNICAL_ERROR',
                 reason: 'Erreur de lecture des documents',
-            });
+            };
         }
 
         // Enregistre la décision avant de supprimer les pièces pour permettre une reprise du nettoyage.
-        await this.recordDecision(studentVerificationId, decision);
+        try {
+            await this.recordDecision(studentVerificationId, decision);
+        } catch (error) {
+            await this.studentVerificationRepo.releaseClaim(
+                studentVerificationId,
+                verification.attempts,
+            );
+            throw error;
+        }
         if (decision.status === 'VERIFIED' || decision.status === 'REJECTED') {
             await this.cleanUp(documents);
         }
@@ -112,7 +108,7 @@ export class VerifyStudentIdentityService {
     }
 
     private async review(
-        documents: VerificationDocument[],
+        documents: VerificationDocumentModel[],
         user: { firstName: string; lastName: string },
         now: Date,
     ): Promise<Decision> {
@@ -132,154 +128,136 @@ export class VerifyStudentIdentityService {
             };
         }
 
-        // Plusieurs photos peuvent représenter le recto et le verso. Une seule peut contenir la MRZ.
-        let identities: OcrIdentityCardResponseType[] = [];
-        for (const identityDocument of identityDocuments) {
-            const bytes = await this.storage.downloadFile(
-                identityDocument.objectKey,
+        const identity: z.infer<typeof ocrIdentitySchema> = {};
+        for (const document of identityDocuments) {
+            const { mrz_lines: mrzLines, ...fields } = ocrIdentitySchema.parse(
+                await this.requestOcr(document, '/ocr/identity-card/viz'),
             );
-            const fields = await this.getOcrForIdentityDocument(
-                bytes,
-                identityDocument.fileExtension,
-            );
-            if (fields) identities.push(fields);
+            for (const field of Object.keys(fields) as (keyof typeof fields)[]) {
+                const value = fields[field]?.trim();
+                if (value) identity[field] ??= value;
+            }
+            if (mrzLines?.some((line) => line.trim())) {
+                identity.mrz_lines ??= mrzLines;
+            }
         }
-        const [recto, verso] = identities;
 
-        const certificate = readCertificate(
-            await this.getOcrText(
-                await this.storage.downloadFile(certificates[0].objectKey),
-                'pdf',
-            ),
-            recto.first_name,
-            recto.last_name,
-        );
-
-        if (certificate.firstName === '' || certificate.lastName === '') {
+        if (
+            !identity.mrz_lines ||
+            !identity.first_name ||
+            !identity.last_name ||
+            !identity.date_of_birth ||
+            !identity.expiration_date ||
+            !identity.document_number
+        ) {
             return {
-                status: 'REJECTED',
-                reason: 'Certificat de scolarité sans nom ou prénom',
+                status: 'MANUAL_REVIEW',
+                reason: "Données d'identité ou zone MRZ illisibles",
             };
         }
-        if (!certificate.date || certificate.date < threeMonthsAgo(now)) {
+
+        let mrz: ReturnType<typeof parse>;
+        try {
+            mrz = parse(
+                identity.mrz_lines.map((line) => line.trim().toUpperCase()),
+            );
+        } catch {
+            return { status: 'MANUAL_REVIEW', reason: 'Format MRZ illisible' };
+        }
+        if (!mrz.valid) {
+            return { status: 'MANUAL_REVIEW', reason: 'Zone MRZ invalide' };
+        }
+
+        const fields = mrz.fields;
+        const matchingText = [
+            [fields.firstName, identity.first_name],
+            [fields.lastName, identity.last_name],
+            [fields.documentNumber, identity.document_number],
+        ];
+        for (const pair of [
+            [fields.nationality, identity.nationality],
+            [fields.personalNumber, identity.personal_number],
+        ]) {
+            // pour
+            if (pair.every((value) => value?.trim())) matchingText.push(pair);
+        }
+        const sex = identity.sex?.trim().toUpperCase();
+        const mrzSex: Record<string, string> = {
+            male: 'M',
+            female: 'F',
+            nonspecified: 'X',
+        };
+        if (
+            matchingText.some(
+                ([expected, actual]) =>
+                    !normalizeIdentityText(expected) ||
+                    normalizeIdentityText(expected) !==
+                        normalizeIdentityText(actual),
+            ) ||
+            !fields.birthDate ||
+            fields.birthDate !== mrzDate(identity.date_of_birth) ||
+            !fields.expirationDate ||
+            fields.expirationDate !== mrzDate(identity.expiration_date) ||
+            (sex &&
+                fields.sex &&
+                sex !== fields.sex.toUpperCase() &&
+                sex !== mrzSex[fields.sex])
+        ) {
+            return {
+                status: 'MANUAL_REVIEW',
+                reason: "Données de la pièce d'identité et de la MRZ différentes",
+            };
+        }
+
+        const { text } = ocrTextSchema.parse(
+            await this.requestOcr(certificates[0], '/ocr'),
+        );
+        const certificateText = normalizeCertificateText(text);
+        if (!certificateText.includes(' certificat de scolarite ')) {
+            return {
+                status: 'MANUAL_REVIEW',
+                reason: 'Mention « certificat de scolarité » manquante',
+            };
+        }
+        if (
+            !certificateNameMatches(
+                certificateText,
+                user.firstName,
+                identity.first_name,
+            ) ||
+            !certificateNameMatches(
+                certificateText,
+                user.lastName,
+                identity.last_name,
+            )
+        ) {
+            return {
+                status: 'MANUAL_REVIEW',
+                reason: 'Nom ou prénom manquant ou différent sur les justificatifs',
+            };
+        }
+        const certificateDate = readCertificateDate(text);
+        if (!certificateDate || certificateDate > isoDate(now)) {
+            return {
+                status: 'MANUAL_REVIEW',
+                reason: 'Date du certificat manquante, invalide ou future',
+            };
+        }
+        if (certificateDate < threeMonthsAgo(now)) {
             return {
                 status: 'REJECTED',
                 reason: 'Certificat de scolarité de plus de trois mois',
             };
         }
 
-        if (!namesAgree(
-            user.firstName,
-            recto.first_name,
-            certificate.firstName,
-        ) ||
-            !namesAgree(
-                user.lastName,
-                recto.last_name,
-                certificate.lastName,
-            )) {
-            return {
-                status: 'REJECTED',
-                reason: 'Nom ou prénom de votre compte ne correspond pas au certificat ou à la pièce d\'identité',
-            };
-        }
-        const mrzLines = recto?.mrz_lines ?? verso?.mrz_lines ?? [];
-        if(!mrzLines.length) {
-            return {
-                status: 'REJECTED',
-                reason: 'Pièce d\'identité sans zone MRZ lisible',
-            };
-        }
-        
-        const mrz = parse(mrzLines.join('\n')) as FieldRecords;
-        if (mrz.firstName !== recto.first_name || mrz.lastName !== recto.last_name) {
-            return {
-                status: 'REJECTED',
-                reason: 'Pièce d\'identité avec zone MRZ ne correspondant pas au nom ou prénom',
-            };
-        }
-
-        if (mrz.birthDate !== recto.date_of_birth) {
-            return {
-                status: 'REJECTED',
-                reason: 'Pièce d\'identité avec zone MRZ ne correspondant pas à la date de naissance',
-            };
-        }
-
-        if (mrz.documentNumber !== recto.document_number) {
-            return {
-                status: 'REJECTED',
-                reason: 'Pièce d\'identité avec zone MRZ ne correspondant pas au numéro de document',
-            };
-        }
-
-        if (mrz.expirationDate !== recto.expiration_date) {
-            return {
-                status: 'REJECTED',
-                reason: 'Pièce d\'identité avec zone MRZ ne correspondant pas à la date d\'expiration',
-            };
-        }
-
-        if (mrz.nationality !== recto.nationality) {
-            return {
-                status: 'REJECTED',
-                reason: 'Pièce d\'identité avec zone MRZ ne correspondant pas à la nationalité',
-            };
-        }
-
-        if (mrz.sex !== recto.sex) {
-            return {
-                status: 'REJECTED',
-                reason: 'Pièce d\'identité avec zone MRZ ne correspondant pas au sexe',
-            };
-        }
-
-        if (mrz.personalNumber !== recto.personal_number) {
-            return {
-                status: 'REJECTED',
-                reason: 'Pièce d\'identité avec zone MRZ ne correspondant pas au numéro personnel',
-            };
-        }
-
         return { status: 'VERIFIED', reason: null };
     }
 
-    private async getOcrForIdentityDocument(
-        bytes: ArrayBuffer,
-        fileExtension: VerificationDocument['fileExtension'],
-    ): Promise<OcrIdentityCardResponseType> {
-        const baseUrl =
-            this.config.get<string>('OCR_API_URL') || 'http://127.0.0.1:8000';
-        const form = new FormData();
-        form.set(
-            'file',
-            new Blob([bytes], { type: ocrContentTypes[fileExtension] }),
-            'identity-card-doc.' + fileExtension,
-        );
-
-        const response = await fetch(
-            baseUrl.replace(/\/+$/, '') + '/ocr/identity-card/viz',
-            {
-                method: 'POST',
-                body: form,
-                signal: AbortSignal.timeout(120_000),
-                redirect: 'error',
-            },
-        );
-
-        if (!response.ok) {
-            throw new Error('OCR API returned HTTP ' + response.status);
-        }
-
-        const result: OcrIdentityCardResponseType = await response.json();
-
-        return result;
-    }
-
-    private async getOcrText(
-        bytes: ArrayBuffer,
-        fileExtension: VerificationDocument['fileExtension'],
-    ): Promise<string> {
+    private async requestOcr(
+        { objectKey, fileExtension }: VerificationDocumentModel,
+        path: '/ocr' | '/ocr/identity-card/viz',
+    ): Promise<unknown> {
+        const bytes = await this.storage.downloadFile(objectKey);
         const baseUrl =
             this.config.get<string>('OCR_API_URL') || 'http://127.0.0.1:8000';
         const form = new FormData();
@@ -288,21 +266,16 @@ export class VerifyStudentIdentityService {
             new Blob([bytes], { type: ocrContentTypes[fileExtension] }),
             'document.' + fileExtension,
         );
-
-        const response = await fetch(baseUrl.replace(/\/+$/, '') + '/ocr', {
+        const response = await fetch(baseUrl.replace(/\/+$/, '') + path, {
             method: 'POST',
             body: form,
             signal: AbortSignal.timeout(120_000),
             redirect: 'error',
         });
-
         if (!response.ok) {
             throw new Error('OCR API returned HTTP ' + response.status);
         }
-
-        const result: OcrResponseType = await response.json();
-
-        return result.text;
+        return response.json();
     }
 
     private async recordDecision(id: number, { status, reason }: Decision) {
@@ -316,11 +289,11 @@ export class VerifyStudentIdentityService {
         return status;
     }
 
-    private async cleanUp(documents: VerificationDocument[]): Promise<void> {
+    private async cleanUp(documents: VerificationDocumentModel[]): Promise<void> {
         for (const document of documents) {
             // Renseigne deleted_at après la suppression S3. En cas d’échec S3, la pièce reste à traiter.
             await this.storage.deleteFile(document.objectKey);
-            await this.verificationdocumentRepo.delete({ id: document.id });
+            await this.verificationDocumentRepo.delete({ id: document.id });
         }
     }
 }
@@ -345,42 +318,69 @@ function withoutAccents(value: string): string {
     return value.toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '');
 }
 
-function readCertificate(
-    text: string,
-    firstName: string,
-    lastName: string,
-): { firstName: string; lastName: string; date: string | undefined } {
-    const lines = text.split(/\r?\n/).map((line) => line.trim());
-    const firstNameCertificate =
-        lines.find((line) => line.toUpperCase().includes(firstName.toUpperCase())) ?? '';
-    const lastNameCertificate =
-        lines.find((line) => line.toUpperCase().includes(lastName.toUpperCase())) ?? '';
-    const dateLineCertificate = lines.find((line) =>
-        /\d{2}(-|\/)\d{2}(-|\/)\d{2,4}/.test(line),
-    );
-    const date = dateLineCertificate
-        ? new Date(dateLineCertificate).toISOString().slice(0, 10)
-        : undefined;
-
-    return { firstName: firstNameCertificate, lastName: lastNameCertificate, date };
+function normalizeIdentityText(value?: string | null): string {
+    return withoutAccents(value ?? '').replace(/[\s<-]/g, '');
 }
 
-function namesAgree(
+function parseDate(value: string): string | undefined {
+    const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+    const french = /^(\d{2})([/-])(\d{2})\2(\d{4})$/.exec(value);
+    const date =
+        iso?.[0] ?? (french && [french[4], french[3], french[1]].join('-'));
+    if (!date) return undefined;
+    const parsed = new Date(date + 'T00:00:00Z');
+    return Number.isFinite(parsed.getTime()) && isoDate(parsed) === date
+        ? date
+        : undefined;
+}
+
+function mrzDate(value?: string | null): string | undefined {
+    const date = value?.trim();
+    if (!date) return undefined;
+    if (/^\d{6}$/.test(date)) return date;
+    return parseDate(date)?.slice(2).replaceAll('-', '');
+}
+
+function readCertificateDate(text: string) {
+    const lines = text.split(/\r?\n/).map((line) => line.trim());
+    const datePattern = /\b(?:\d{4}-\d{2}-\d{2}|\d{2}[/-]\d{2}[/-]\d{4})\b/;
+    const datedLine =
+        lines.find(
+            (line) =>
+                /^(?:date du certificat|date de d[ée]livrance|fait (?:[àa]|le)\s)/i.test(
+                    line,
+                ) && datePattern.test(line),
+        ) ??
+        lines.find(
+            (line) =>
+                /^(?:date\s*:)?\s*[\d/-]+$/i.test(line) &&
+                datePattern.test(line),
+        );
+    const date = datedLine?.match(datePattern)?.[0];
+
+    return date && parseDate(date);
+}
+
+function normalizeCertificateText(text: string): string {
+    return (
+        ' ' + withoutAccents(text).replace(/[^\p{L}\p{N}]+/gu, ' ').trim() + ' '
+    );
+}
+
+function certificateNameMatches(
+    certificateText: string,
     account: string,
-    identity?: string | null,
-    certificate?: string,
+    identity: string,
 ): boolean {
-    // Compare le compte et les deux pièces deux à deux après normalisation des accents et séparateurs.
-    if (!identity || !certificate) return false;
-    const names = [account, identity, certificate].map((name) =>
+    const [accountName, identityName] = [account, identity].map((name) =>
         withoutAccents(name).replace(/[^\p{L}]/gu, ''),
     );
-    if (names.some((name) => name.length === 0)) return false;
-    const [expected, fromId, fromCertificate] = names;
     return (
-        withinTwoEdits(expected, fromId) &&
-        withinTwoEdits(expected, fromCertificate) &&
-        withinTwoEdits(fromId, fromCertificate)
+        Boolean(accountName && identityName) &&
+        withinTwoEdits(accountName, identityName) &&
+        [account, identity].some((name) =>
+            certificateText.includes(normalizeCertificateText(name)),
+        )
     );
 }
 

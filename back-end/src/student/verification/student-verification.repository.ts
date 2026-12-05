@@ -27,6 +27,13 @@ export class StudentVerificationRepository {
         return verification ?? null;
     }
 
+    async releaseClaim(id: number, attempts: number): Promise<void> {
+        await this.model.update(
+            { status: 'PENDING' },
+            { where: { id, status: 'PROCESSING', attempts } },
+        );
+    }
+
     create(
         data: CreateStudentVerificationDto,
         transaction?: Transaction,
