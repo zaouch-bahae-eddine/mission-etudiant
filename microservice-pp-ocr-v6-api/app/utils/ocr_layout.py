@@ -9,7 +9,7 @@ class OCRLayout:
         return next(
             (
                 block for block in self.blocks
-                if label.upper() in block.text.upper()
+                if label.upper().strip() in block.text.upper().strip()
             ),
             None,
         )
@@ -20,7 +20,10 @@ class OCRLayout:
         x_tolerance: float = 1.0,
         max_distance: float = 5.0,
     ) -> list[OCRBlock]:
-
+        if anchor is None:
+            print('Anchor is None, returning empty list')
+            return []
+        
         candidates = [
             block for block in self.blocks
             if block.y_min >= anchor.y_max
@@ -40,7 +43,9 @@ class OCRLayout:
         anchor: OCRBlock,
         tolerance: float = 0.5,
     ) -> list[OCRBlock]:
-
+        if anchor is None:
+            return []
+        
         candidates = [
             block for block in self.blocks
             if block is not anchor

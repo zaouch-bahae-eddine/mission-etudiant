@@ -56,13 +56,10 @@ class OCRService:
         }
 
     def extract_identity_card(self, file_path: str):
-        data_brute = self.extract(file_path)
-
         with self.lock:
             results = self.model.predict_iter(file_path)
         
             for result in results:
-                page_index = result["page_index"]
                 blocks = [
                     OCRBlock(
                         text=text,

@@ -4,19 +4,20 @@ from app.utils.ocr_layout import OCRLayout
 class ResidencePermitExtractor:
 
     def extract(self, blocks):
+        print("Extracting residence permit data...", blocks)
         layout = OCRLayout(blocks)
 
         names = layout.find_below(
-            layout.find_label("SURNAMES")
+            layout.find_label("NOMS Prénom / SURNAMES Forenames")
         )
         personal_numbers = layout.find_below(
-            layout.find_label("PERSONAL NUMBER")
+            layout.find_label("NUMÉRO PERSONNEL / PERSONAL NUMBER")
         )
         nationality = layout.find_below(
             layout.find_label("NATIONALITE / NAT.")
         )
         type_of_permit = layout.find_below(
-            layout.find_label("CAT, DU TITRE /TYPE OF PERMIT")
+            layout.find_label("CAT. DU TITRE/TYPE OF PERMIT")
         )
         sex = layout.find_below(
             layout.find_label("SEX / SEXE")
@@ -37,19 +38,17 @@ class ResidencePermitExtractor:
         )
         
         return {
-            "last_name": self.get_value(names, 0),
+            "last_name": self.get_value(names),
             "first_name": self.get_value(names, 1),
-            "personal_number": self.get_value(
-                personal_numbers, 0
-            ),
-            "nationality": self.get_value(nationality, 0),
-            "type_of_permit": f"{self.get_value(type_of_permit, 0)} {self.get_value(type_of_permit, 1)}",
-            "sex": self.get_value(sex, 0),
+            "personal_number": self.get_value(personal_numbers),
+            "nationality": self.get_value(nationality),
+            "type_of_permit": f"{self.get_value(type_of_permit)} {self.get_value(type_of_permit, 1)}",
+            "sex": self.get_value(sex),
             "document_number": self.get_value(document_number, len(document_number) - 1),
-            "issuing_country": self.get_value(document_number, 0),
-            "date_of_birth": self.get_value(date_of_birth, 0),
-            "expiration_date": self.get_value(expiration_date, 0),
-            "issue_date": f"{self.get_value(issue_date_place, 0).split(' ')[0]} {self.get_value(issue_date_place, 0).split(' ')[1]} {self.get_value(issue_date_place, 0).split(' ')[2]}",
+            "issuing_country": self.get_value(document_number),
+            "date_of_birth": self.get_value(date_of_birth),
+            "expiration_date": self.get_value(expiration_date),
+            "issue_date": self.get_value(issue_date_place),
             "mrz_lines": mrz_lines
         }
 
