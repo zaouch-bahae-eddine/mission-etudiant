@@ -55,7 +55,7 @@ def extract_text(
             str(file_path)
         )
 
-@router.post("identity-card/viz")
+@router.post("/identity-card/viz")
 def extract_identity_card_text(
     request: Request,
     file: UploadFile = File(...)
