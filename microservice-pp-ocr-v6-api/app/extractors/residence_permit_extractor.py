@@ -4,7 +4,6 @@ from app.utils.ocr_layout import OCRLayout
 class ResidencePermitExtractor:
 
     def extract(self, blocks):
-        print("blocks before...", blocks)
         layout = OCRLayout(blocks)
         layout.cutOutBlocks([
             "NOMS Prénom / SURNAMES Forenames",
@@ -20,7 +19,6 @@ class ResidencePermitExtractor:
             "SEX / SEXE": ("SEXE / SEX",),
             "DATE DE NAISSANCE / DATE OF BIRTH": ("DATE DE NAISSANCE / BIRTH DATE",),
         })
-        print("blocks AFTER...\n", [(block.text, block.box) for block in layout.blocks])
         names = layout.find_below(
             layout.find_label("NOMS Prénom / SURNAMES Forenames"),
             limit=2,

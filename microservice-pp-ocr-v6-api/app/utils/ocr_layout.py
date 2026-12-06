@@ -273,7 +273,6 @@ class OCRLayout:
         label: str,
         threshold: float = 85.0,
     ) -> OCRBlock | None:
-        print(f"my label {label}")
         normalized_label = self.normalize_text(label)
 
         if not normalized_label:
@@ -317,7 +316,6 @@ class OCRLayout:
         *,
         y_overlap_tolerance: float = 0.0,
     ) -> list[OCRBlock]:
-        print(f"block list bellow to search in {[block.text for block in self.blocks ]}")
         if anchor is None or limit <= 0:
             return []
 
@@ -353,7 +351,6 @@ class OCRLayout:
                 candidates.append(block)
 
         candidates.sort(key=lambda block: block.y_min)
-        print(f"condidates : {candidates}")
         return candidates[:limit]
 
     def find_same_row(
