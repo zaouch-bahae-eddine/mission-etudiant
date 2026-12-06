@@ -4,30 +4,56 @@ from app.utils.ocr_layout import OCRLayout
 class ResidencePermitExtractor:
 
     def extract(self, blocks):
-        print("Extracting residence permit data...", blocks)
+        print("blocks before...", blocks)
         layout = OCRLayout(blocks)
-
+        layout.cutOutBlocks([
+            "NOMS Prénom / SURNAMES Forenames",
+            "NUMÉRO PERSONNEL / PERSONAL NUMBER",
+            "NATIONALITE / NAT.",
+            "CAT. DU TITRE/TYPE OF PERMIT",
+            "SEX / SEXE",
+            "TITRE DE SÉJOUR",
+            "DATE DE NAISSANCE / DATE OF BIRTH",
+            "VALABLE JUSQU'AU / VALID UNTIL",
+            "DATE ET LIEU DE DÉLIVRANCE / DATE AND PLACE OF ISSUE"
+        ], aliases={
+            "SEX / SEXE": ("SEXE / SEX",),
+            "DATE DE NAISSANCE / DATE OF BIRTH": ("DATE DE NAISSANCE / BIRTH DATE",),
+        })
+        print("blocks AFTER...\n", [(block.text, block.box) for block in layout.blocks])
         names = layout.find_below(
-            layout.find_label("NOMS Prénom / SURNAMES Forenames")
+            layout.find_label("NOMS Prénom / SURNAMES Forenames"),
+            limit=2,
         )
         personal_numbers = layout.find_below(
-            layout.find_label("NUMÉRO PERSONNEL / PERSONAL NUMBER")
+            layout.find_label("NUMÉRO PERSONNEL / PERSONAL NUMBER"),
+            x_margin=0,
+            y_overlap_tolerance=0.5,
         )
         nationality = layout.find_below(
-            layout.find_label("NATIONALITE / NAT.")
+            layout.find_label("NATIONALITE / NAT."),
+            x_margin=0,
+            y_overlap_tolerance=0.5,
         )
         type_of_permit = layout.find_below(
-            layout.find_label("CAT. DU TITRE/TYPE OF PERMIT")
+            layout.find_label("CAT. DU TITRE/TYPE OF PERMIT"),
+            x_margin=0,
+            limit=2,
+            y_overlap_tolerance=0.5,
         )
         sex = layout.find_below(
-            layout.find_label("SEX / SEXE")
+            layout.find_label("SEX / SEXE"),
+            x_margin=0,
+            y_overlap_tolerance=0.5,
         )
         document_number= layout.find_same_row(
             layout.find_label("TITRE DE SÉJOUR")
         )
         mrz_lines = MRZExtractor().extract(blocks)
         date_of_birth = layout.find_below(
-            layout.find_label("DATE DE NAISSANCE / DATE OF BIRTH")
+            layout.find_label("DATE DE NAISSANCE / DATE OF BIRTH"),
+            x_margin=0,
+            y_overlap_tolerance=0.5,
         )
         expiration_date = layout.find_below(
             layout.find_label("VALABLE JUSQU'AU / VALID UNTIL")
@@ -42,7 +68,7 @@ class ResidencePermitExtractor:
             "first_name": self.get_value(names, 1),
             "personal_number": self.get_value(personal_numbers),
             "nationality": self.get_value(nationality),
-            "type_of_permit": f"{self.get_value(type_of_permit)} {self.get_value(type_of_permit, 1)}",
+            "type_of_permit": " ".join(block.text for block in type_of_permit) or None,
             "sex": self.get_value(sex),
             "document_number": self.get_value(document_number, len(document_number) - 1),
             "issuing_country": self.get_value(document_number),
@@ -52,8 +78,9 @@ class ResidencePermitExtractor:
             "mrz_lines": mrz_lines
         }
 
+    @staticmethod
     def get_value(blocks, index=0):
-        if index < len(blocks):
+        if -len(blocks) <= index < len(blocks):
             return blocks[index].text
 
         return None

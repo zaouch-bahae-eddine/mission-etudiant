@@ -4,3 +4,4 @@ paddleocr==3.7.0
 python-multipart
 Pillow
 numpy
+rapidfuzz

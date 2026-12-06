@@ -45,4 +45,53 @@ class MRZExtractor:
             ):
                 return lines
 
+        ordered_lines = [
+            self.normalize(block.text)
+            for block in sorted(blocks, key=lambda block: block.y_min)
+        ]
+        for format_name, (line_count, line_length) in self.FORMATS.items():
+            candidates = [
+                line for line in ordered_lines
+                if len(line) <= line_length
+                and (len(line) >= 15 or "<<" in line)
+                and re.fullmatch(r"[A-Z0-9<]+", line)
+            ]
+            for start in range(len(candidates) - line_count + 1):
+                group = candidates[start:start + line_count]
+                completed = self._complete_group(group, format_name, line_length)
+                if completed is not None:
+                    return completed
+
         return None
+
+    @staticmethod
+    def _complete_group(lines: list[str], format_name: str, width: int) -> list[str] | None:
+        first, second = lines[:2]
+        if not re.match(r"[A-Z][A-Z<][A-Z]{3}", first):
+            return None
+
+        if format_name == "TD1":
+            names = lines[2]
+            if len(first) < 15:
+                return None
+            if not re.fullmatch(r"[A-Z]+(?:<[A-Z]+)*<<[A-Z]+(?:<[A-Z]+)*<*", names):
+                return None
+            if not re.match(r"\d{7}[MF<]\d{7}[A-Z]{3}", second):
+                return None
+        elif "<<" not in first[5:] or not re.match(
+            r"[A-Z0-9<]{9}\d[A-Z]{3}\d{7}[MF<]\d{7}", second
+        ):
+            return None
+
+        if len(first) < width and not first.endswith("<"):
+            return None
+        first = first.ljust(width, "<")
+
+        if len(second) < width:
+            if not re.search(r"<\d$", second):
+                return None
+            second = second[:-1].ljust(width - 1, "<") + second[-1]
+
+        if format_name == "TD1":
+            return [first, second, names.ljust(width, "<")]
+        return [first, second]
