@@ -31,6 +31,33 @@
 $ npm install
 ```
 
+## Google authentication
+
+Google login is available through `POST /auth/google/login`. The client must
+first obtain a Google ID token, then send it to the API:
+
+```http
+POST /auth/google/login
+Content-Type: application/json
+
+{
+  "idToken": "<google-id-token>"
+}
+```
+
+Configure the Google OAuth client ID in the environment before starting the
+API:
+
+```env
+GOOGLE_CLIENT_ID=<your-google-oauth-client-id>
+```
+
+The API validates the token audience and signature with Google. If the Google
+account is not already linked to a user, it creates one using the Google
+subject (`sub`) as the provider ID. A successful request returns an access
+token and a refresh token, just like the regular login flow. Invalid or
+expired Google ID tokens return `401 Unauthorized`.
+
 ## Compile and run the project
 
 ```bash
@@ -43,6 +70,18 @@ $ npm run start:dev
 # production mode
 $ npm run start:prod
 ```
+
+## Student verification OCR
+
+The verification worker sends identity images and school certificate PDFs to
+the OCR API during student verification. Set `OCR_API_URL` to the service's
+base URL. It defaults to `http://127.0.0.1:8000` for a worker running on the host.
+Start the local service with `docker compose up -d ocr-api`, or point the worker
+at your existing deployment. Use `http://ocr-api:8000` for a worker on the same
+Compose network.
+
+Set `VERIFICATION_TEST_OCR_API_URL` to enable the live OCR smoke test in the
+student verification suite.
 
 ## Run tests
 

@@ -1,3 +1,6 @@
+include:
+  - ../microservice-pp-ocr-v6-api/docker-compose.yml
+
 services:
   postgres:
     image: postgres:17

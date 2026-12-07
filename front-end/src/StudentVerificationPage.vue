@@ -12,7 +12,7 @@ const sessionStore = useSessionStore();
 const router = useRouter();
 const submitting = ref(false);
 const error = ref("");
-const needsStudentSession = ref(false);
+const needsSession = ref(false);
 const result = ref<{ verificationId: number; status: string; message: string | null }>();
 const loginRoute = { name: "login", query: { redirect: "student-verification" } };
 const maxFileSize = 5 * 1024 * 1024;
@@ -35,7 +35,8 @@ function changeAccount() {
 }
 
 async function submit(event: Event) {
-  if (submitting.value || sessionStore.session?.role !== "student") return;
+  const session = sessionStore.session;
+  if (submitting.value || !session) return;
   const form = event.currentTarget as HTMLFormElement;
   const fields = new FormData(form);
   const front = fields.get("identity-front");
@@ -43,7 +44,7 @@ async function submit(event: Event) {
   const certificate = fields.get("certificate");
 
   error.value = "";
-  needsStudentSession.value = false;
+  needsSession.value = false;
   result.value = undefined;
 
   const imageExtension = /\.(jpe?g|png)$/i;
@@ -75,12 +76,12 @@ async function submit(event: Event) {
   try {
     const response = await fetch(import.meta.env.BASE_URL + "api/students/verify/identity", {
       method: "POST",
-      headers: { Authorization: "Bearer " + sessionStore.session.accessToken },
+      headers: { Authorization: "Bearer " + session.accessToken },
       body,
     });
     if (response.status === 401 || response.status === 403) {
-      needsStudentSession.value = true;
-      error.value = "Connecte-toi avec un compte étudiant valide pour envoyer tes pièces.";
+      needsSession.value = true;
+      error.value = "Reconnecte-toi pour envoyer tes pièces.";
       return;
     }
 
@@ -129,17 +130,8 @@ async function submit(event: Event) {
         </template>
         <template #content>
           <div v-if="!sessionStore.session" class="grid justify-items-start gap-4">
-            <p>Connecte-toi à ton compte étudiant pour envoyer tes pièces justificatives.</p>
+            <p>Connecte-toi pour envoyer tes pièces justificatives.</p>
             <Button :as="RouterLink" :pt="{ root: { to: loginRoute } }" label="Se connecter" />
-          </div>
-
-          <div v-else-if="sessionStore.session.role !== 'student'" class="grid justify-items-start gap-4">
-            <Message severity="warn">La vérification est réservée aux comptes étudiants.</Message>
-            <Button
-              label="Se connecter avec un compte étudiant"
-              outlined
-              :pt="{ root: { onClick: changeAccount } }"
-            />
           </div>
 
           <template v-else>
@@ -199,8 +191,8 @@ async function submit(event: Event) {
             <div v-if="error" class="mt-5 grid justify-items-start gap-3">
               <Message severity="error">{{ error }}</Message>
               <Button
-                v-if="needsStudentSession"
-                label="Changer de compte"
+                v-if="needsSession"
+                label="Se reconnecter"
                 outlined
                 :pt="{ root: { onClick: changeAccount } }"
               />
