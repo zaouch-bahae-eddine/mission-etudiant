@@ -83,7 +83,11 @@ export class VerifyStudentIdentityService {
             const user = await this.users.findOne(Number(verification.userId));
             if (!user) throw new Error('Missing verification user');
             decision = await this.review(documents, user, new Date());
-        } catch {
+        } catch (error) {
+            console.error(
+                'Error occurred while reviewing verification documents:',
+                error,
+            );
             // Un échec de lecture est une erreur technique. Les pièces restent disponibles pour une reprise.
             decision = {
                 status: 'TECHNICAL_ERROR',
@@ -133,7 +137,9 @@ export class VerifyStudentIdentityService {
             const { mrz_lines: mrzLines, ...fields } = ocrIdentitySchema.parse(
                 await this.requestOcr(document, '/ocr/identity-card/viz'),
             );
-            for (const field of Object.keys(fields) as (keyof typeof fields)[]) {
+            for (const field of Object.keys(
+                fields,
+            ) as (keyof typeof fields)[]) {
                 const value = fields[field]?.trim();
                 if (value) identity[field] ??= value;
             }
@@ -150,6 +156,20 @@ export class VerifyStudentIdentityService {
             !identity.expiration_date ||
             !identity.document_number
         ) {
+            console.log(
+                'mrz',
+                identity.mrz_lines,
+                'f',
+                identity.first_name,
+                'l',
+                identity.last_name,
+                'db',
+                identity.date_of_birth,
+                'exp',
+                identity.expiration_date,
+                'dcnum',
+                identity.document_number,
+            );
             return {
                 status: 'MANUAL_REVIEW',
                 reason: "Données d'identité ou zone MRZ illisibles",
@@ -190,9 +210,7 @@ export class VerifyStudentIdentityService {
         if (
             matchingText.some(
                 ([expected, actual]) =>
-                    !normalizeIdentityText(expected) ||
-                    normalizeIdentityText(expected) !==
-                        normalizeIdentityText(actual),
+                    !isIdentityTextMatch(expected, actual),
             ) ||
             !fields.birthDate ||
             fields.birthDate !== mrzDate(identity.date_of_birth) ||
@@ -203,6 +221,14 @@ export class VerifyStudentIdentityService {
                 sex !== fields.sex.toUpperCase() &&
                 sex !== mrzSex[fields.sex])
         ) {
+            console.log(
+                "Données de la pièce d'identité et de la MRZ différentes matching text: ",
+                matchingText,
+                'field',
+                fields,
+                'identity',
+                identity,
+            );
             return {
                 status: 'MANUAL_REVIEW',
                 reason: "Données de la pièce d'identité et de la MRZ différentes",
@@ -289,7 +315,9 @@ export class VerifyStudentIdentityService {
         return status;
     }
 
-    private async cleanUp(documents: VerificationDocumentModel[]): Promise<void> {
+    private async cleanUp(
+        documents: VerificationDocumentModel[],
+    ): Promise<void> {
         for (const document of documents) {
             // Renseigne deleted_at après la suppression S3. En cas d’échec S3, la pièce reste à traiter.
             await this.storage.deleteFile(document.objectKey);
@@ -320,6 +348,45 @@ function withoutAccents(value: string): string {
 
 function normalizeIdentityText(value?: string | null): string {
     return withoutAccents(value ?? '').replace(/[\s<-]/g, '');
+}
+
+function isIdentityTextMatch(
+    expected?: string | null,
+    actual?: string | null,
+): boolean {
+    const normalizedExpected = normalizeIdentityText(expected);
+    const normalizedActual = normalizeIdentityText(actual);
+
+    if (!normalizedExpected || !normalizedActual) return false;
+
+    return levenshteinDistance(normalizedExpected, normalizedActual) <= 1;
+}
+
+function levenshteinDistance(left: string, right: string): number {
+    const previousRow = Array.from(
+        { length: right.length + 1 },
+        (_, index) => index,
+    );
+
+    for (let leftIndex = 1; leftIndex <= left.length; leftIndex++) {
+        let previousDiagonal = previousRow[0];
+        previousRow[0] = leftIndex;
+
+        for (let rightIndex = 1; rightIndex <= right.length; rightIndex++) {
+            const current = previousRow[rightIndex];
+            const substitutionCost =
+                left[leftIndex - 1] === right[rightIndex - 1] ? 0 : 1;
+
+            previousRow[rightIndex] = Math.min(
+                previousRow[rightIndex] + 1,
+                previousRow[rightIndex - 1] + 1,
+                previousDiagonal + substitutionCost,
+            );
+            previousDiagonal = current;
+        }
+    }
+
+    return previousRow[right.length];
 }
 
 function parseDate(value: string): string | undefined {
@@ -363,7 +430,11 @@ function readCertificateDate(text: string) {
 
 function normalizeCertificateText(text: string): string {
     return (
-        ' ' + withoutAccents(text).replace(/[^\p{L}\p{N}]+/gu, ' ').trim() + ' '
+        ' ' +
+        withoutAccents(text)
+            .replace(/[^\p{L}\p{N}]+/gu, ' ')
+            .trim() +
+        ' '
     );
 }
 

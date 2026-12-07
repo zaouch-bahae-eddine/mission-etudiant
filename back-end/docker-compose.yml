@@ -1,3 +1,6 @@
+include:
+  - ../microservice-pp-ocr-v6-api/docker-compose.yml
+
 services:
   postgres:
     image: postgres:17
@@ -51,21 +54,7 @@ services:
     depends_on:
         - redis
 
-  ocr-api:
-    build:
-      context: ../microservice-pp-ocr-v6-api
-    restart: unless-stopped
-    ports:
-      - "127.0.0.1:8000:8000"
-    cpus: 1.0
-    mem_limit: 2g
-    environment:
-      OCR_MODEL_SIZE: medium
-    volumes:
-      - ocr_models:/root/.paddlex
-
 volumes:
   postgres_data:
   rustfs_data:
   redis_data:
-  ocr_models:
