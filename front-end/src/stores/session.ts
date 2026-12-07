@@ -1,16 +1,13 @@
 ﻿import { defineStore } from "pinia";
-import { shallowRef } from "vue";
-
-type AccountRole = "student" | "client";
+import { ref, shallowRef } from "vue";
 
 type Session = {
-  role: AccountRole;
   accessToken: string;
   refreshToken: string;
 };
 
 export const useSessionStore = defineStore("session", () => {
-  const session = shallowRef<Session | null>(null);
+  const session = ref<Session | null>(null);
 
   async function authenticate(path: string, body: object, invalidMessage: string) {
     const response = await fetch(`${import.meta.env.BASE_URL}api/auth/${path}`, {
@@ -31,14 +28,7 @@ export const useSessionStore = defineStore("session", () => {
       throw new Error("La réponse du service de connexion est invalide.");
     }
 
-    const encodedClaims = tokens.accessToken.split(".")[1];
-    const claims = encodedClaims && JSON.parse(atob(encodedClaims.replaceAll("-", "+").replaceAll("_", "/")));
-    const role = claims?.role;
-    if (role !== "student" && role !== "client") {
-      throw new Error("La réponse du service de connexion est invalide.");
-    }
-
-    session.value = { accessToken: tokens.accessToken, refreshToken: tokens.refreshToken, role };
+    session.value = { accessToken: tokens.accessToken, refreshToken: tokens.refreshToken };
   }
 
   function login(email: string, password: string) {
