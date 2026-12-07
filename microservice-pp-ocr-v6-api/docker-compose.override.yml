@@ -1,0 +1,21 @@
+services:
+  ocr:
+    ports:
+      - "127.0.0.1:8001:8001"
+
+    volumes:
+      - ./app:/app/app
+      - ./test_images:/app/test_images:ro
+
+    environment:
+      WATCHFILES_FORCE_POLLING: "true"
+
+    command: >
+      python -m uvicorn app.main:app
+      --host 0.0.0.0
+      --port 8001
+      --reload
+
+  llm:
+    ports:
+      - "127.0.0.1:11434:11434"

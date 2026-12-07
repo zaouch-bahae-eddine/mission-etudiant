@@ -2,31 +2,33 @@
 services:
   ocr:
     build: .
-    container_name: ocr-service
+    restart: unless-stopped
 
-    ports:
-      - "127.0.0.1:8001:8001"
+    cpus: 1.0
+    mem_limit: 2g
 
     volumes:
-      - ./app:/app/app
       - ocr_models:/root/.paddlex
-      - ./test_images:/app/test_images:ro
 
     environment:
-      WATCHFILES_FORCE_POLLING: "true"
-      OCR_MODEL_SIZE: medium # tiny | small | medium
+      OCR_MODEL_SIZE: tiny # tiny | small | medium
+      LLM_API_URL: http://llm:11434
+      LLM_MODEL: qwen3:1.7b
+
+    depends_on:
+      - llm
 
     command: >
       python -m uvicorn app.main:app
       --host 0.0.0.0
       --port 8001
-      --reload
+
   llm:
     image: ollama/ollama:latest
-    container_name: llm-service
+    restart: unless-stopped
 
-    cpus: 1
-    mem_limit: 1g
+    cpus: 1.0
+    mem_limit: 3g
 
     volumes:
       - llm_models:/root/.ollama
@@ -36,8 +38,8 @@ services:
       OLLAMA_MAX_LOADED_MODELS: "1"
       OLLAMA_CONTEXT_LENGTH: "2048"
       OLLAMA_KEEP_ALIVE: "0"
+      OLLAMA_NO_CLOUD: "1"
 
 volumes:
   ocr_models:
   llm_models:
-

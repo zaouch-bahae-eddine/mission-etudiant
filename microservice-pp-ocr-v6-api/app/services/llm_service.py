@@ -8,12 +8,12 @@ class LLMService:
     def __init__(self):
         self.base_url = os.getenv(
             "LLM_API_URL",
-            "http://llm:11434"
+            "http://localhost:11434"
         )
 
         self.model = os.getenv(
             "LLM_MODEL",
-            "qwen2.5:0.5b"
+            "qwen3:1.7b"
         )
 
     def generate(
@@ -31,10 +31,11 @@ class LLMService:
                 "prompt": prompt,
                 "format": schema,
                 "stream": False,
+                "think": False,
                 "keep_alive": 0,
                 "options": {
                     "temperature": 0,
-                    "num_ctx": 2048,
+                    "num_ctx": 4096,
                     "num_predict": 512,
                     "num_thread": 1
                 }
@@ -43,5 +44,13 @@ class LLMService:
         )
 
         response.raise_for_status()
+        
+        data = response.json()
+        content = data.get("response", "").strip()
+
+        if not content:
+            raise ValueError(
+                f"Empty LLM response. Reason: {data.get('done_reason')}"
+            )
 
         return json.loads(response.json()["response"])

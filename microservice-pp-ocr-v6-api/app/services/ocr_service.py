@@ -11,6 +11,14 @@ class OCRService:
         self.model = create_ocr_model()
         self.lock = Lock()
 
+    def extract_text(self, file_path: str) -> str:
+        with self.lock:
+            return "\n".join(
+                line
+                for page in self.model.predict_iter(file_path)
+                for line in page["rec_texts"]
+            )
+
     def extract(self, file_path: str):
         start = perf_counter()
         pages = []
@@ -23,13 +31,9 @@ class OCRService:
 
                 lines = [
                     {
-                        "text": text,
-                        "confidence": float(score)
+                        "text": text
                     }
-                    for text, score in zip(
-                        result["rec_texts"],
-                        result["rec_scores"]
-                    )
+                    for text in result["rec_texts"]
                 ]
 
                 pages.append({
@@ -38,9 +42,7 @@ class OCRService:
                         if page_index is not None
                         else 1
                     ),
-                    "text": "\n".join(
-                        line["text"] for line in lines
-                    ),
+                    "text": "\n".join(line["text"] for line in lines),
                     "lines": lines
                 })
 
