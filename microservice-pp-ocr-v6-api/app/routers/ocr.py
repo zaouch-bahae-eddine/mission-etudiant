@@ -87,6 +87,6 @@ def extract_identity_card_text(
 
         file_path.write_bytes(content)
 
-        return request.app.state.ocr_service.extract_identity_card(
+        return request.app.state.document_service.extract_identity(
             str(file_path)
         )
