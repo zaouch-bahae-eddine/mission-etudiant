@@ -43,7 +43,11 @@ class IdentityDocument(BaseModel):
     )
 
     type_of_permit: str | None = Field(
-        description="Permit subtype: PLURIANNUELLE, TEMPORAIRE, etc."
+        description=(
+            "Permit category under CAT. DU TITRE / TYPE OF PERMIT. "
+            "Examples: PLURIANNUELLE, TEMPORAIRE, PERMANENT. "
+            "Never return a label or VALID UNTIL."
+        )
     )
     
     issuing_country: str | None = Field(
