@@ -56,9 +56,9 @@ class IdentityDocument(BaseModel):
 
     mrz_lines: list[str] = Field(
         description=(
-            "Complete MRZ lines of 30, 36 or 44 characters. "
-            "Only A-Z, 0-9 and < are allowed. "
-            "At least one line MUST contain <. "
-            "MUST return [] if absent."
+            "Raw MRZ lines copied exactly from OCR. "
+            "Preserve ALL '<' characters. "
+            "Never decode, modify or reconstruct MRZ. "
+            "Return [] if absent."
         )
     )
