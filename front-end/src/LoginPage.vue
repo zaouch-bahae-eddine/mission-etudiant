@@ -8,13 +8,15 @@ import Message from "primevue/message";
 import Password from "primevue/password";
 import GoogleSignIn from "./GoogleSignIn.vue";
 import { useSessionStore } from "./stores/session";
+import { Routes } from "./router";
 
 const sessionStore = useSessionStore();
 const route = useRoute();
 const router = useRouter();
 const verificationDestination = computed(() => {
+  console.log("Route query:", route.query);
   const redirect = route.query.redirect;
-  return redirect === "student-verification" || redirect === "profile" ? redirect : null;
+  return redirect === Routes.STUDENT_VERIFICATION.name || redirect === Routes.PROFILE.name ? redirect : null;
 });
 const email = ref("");
 const password = ref("");
@@ -22,7 +24,7 @@ const loading = ref(false);
 const error = ref("");
 
 async function authenticate(login: () => Promise<void>) {
-  const destination = verificationDestination.value ?? "home";
+  const destination = verificationDestination.value ?? Routes.HOME.name;
   if (loading.value) return;
 
   loading.value = true;
@@ -56,7 +58,7 @@ function signOut() {
 </script>
 
 <template>
-  <main class="grid min-h-screen place-items-center bg-violet-50 px-5 py-12">
+  <main class="grid min-h-screen place-items-center bg-gray-900 px-5 py-12">
     <div class="w-full max-w-md">
       <RouterLink class="mb-5 inline-block font-semibold text-violet-800 hover:underline" to="/">
         ← Retour à l’accueil

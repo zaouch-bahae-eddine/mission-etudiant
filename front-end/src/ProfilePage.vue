@@ -17,6 +17,7 @@ const request = new AbortController();
 
 onMounted(async () => {
   const session = sessionStore.session;
+  console.log('Session:', session);
   if (!session) return;
 
   try {
@@ -70,17 +71,13 @@ function signOut() {
               <dt class="text-sm font-semibold text-slate-600">Adresse e-mail</dt>
               <dd class="break-all">{{ profile.email }}</dd>
             </div>
-            <div>
-              <dt class="text-sm font-semibold text-slate-600">Type de compte</dt>
-              <dd>{{ sessionStore.session?.role === "student" ? "Étudiant" : "Particulier" }}</dd>
-            </div>
           </dl>
           <Message v-else-if="error" severity="error">{{ error }}</Message>
           <p v-else role="status">Chargement du profil…</p>
         </template>
       </Card>
 
-      <StudentVerificationPage v-if="sessionStore.session?.role === 'student'" embedded />
+      <StudentVerificationPage v-if="sessionStore.session" embedded />
     </div>
   </main>
 </template>
