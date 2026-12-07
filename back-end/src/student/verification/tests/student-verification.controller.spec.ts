@@ -73,7 +73,7 @@ describe('StudentController verification (HTTP)', () => {
     beforeEach(async () => {
         add.mockReset();
         add.mockResolvedValue(undefined);
-        vi.stubEnv('OCR_API_URL', 'http://ocr-api:8000/');
+        vi.stubEnv('OCR_API_URL', 'http://ocr-api:8001/');
         student = await usersService.create({
             firstName: 'Bahae Eddine',
             lastName: 'Zaouch',
@@ -319,8 +319,8 @@ describe('StudentController verification (HTTP)', () => {
             const [url, options] = recognize.mock.calls[index];
             expect(url).toBe(
                 index === 0
-                    ? 'http://ocr-api:8000/ocr/identity-card/viz'
-                    : 'http://ocr-api:8000/ocr',
+                    ? 'http://ocr-api:8001/ocr/identity-card/viz'
+                    : 'http://ocr-api:8001/ocr',
             );
             expect(options?.method).toBe('POST');
             const file = (options?.body as FormData).get('file') as File;

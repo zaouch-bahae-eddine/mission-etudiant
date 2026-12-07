@@ -285,7 +285,7 @@ export class VerifyStudentIdentityService {
     ): Promise<unknown> {
         const bytes = await this.storage.downloadFile(objectKey);
         const baseUrl =
-            this.config.get<string>('OCR_API_URL') || 'http://127.0.0.1:8000';
+            this.config.get<string>('OCR_API_URL') || 'http://127.0.0.1:8001';
         const form = new FormData();
         form.set(
             'file',

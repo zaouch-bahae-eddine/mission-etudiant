@@ -75,9 +75,9 @@ $ npm run start:prod
 
 The verification worker sends identity images and school certificate PDFs to
 the OCR API during student verification. Set `OCR_API_URL` to the service's
-base URL. It defaults to `http://127.0.0.1:8000` for a worker running on the host.
+base URL. It defaults to `http://127.0.0.1:8001` for a worker running on the host.
 Start the local service with `docker compose up -d ocr-api`, or point the worker
-at your existing deployment. Use `http://ocr-api:8000` for a worker on the same
+at your existing deployment. Use `http://ocr-api:8001` for a worker on the same
 Compose network.
 
 Set `VERIFICATION_TEST_OCR_API_URL` to enable the live OCR smoke test in the
