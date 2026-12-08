@@ -45,6 +45,37 @@ describe('UsersController', () => {
         expect(updatedUser?.firstName).toEqual('updateduser');
     });
 
+    it.concurrent('updates and clears the connected user contact information', async () => {
+        const user = await userHelper.createUserSpec();
+        const updated = await controller.updateMyProfile(user, {
+            firstName: 'Camille',
+            phone: '0612345678',
+            city: 'Paris',
+            postalCode: '75001',
+        });
+
+        expect(updated).toEqual({
+            firstName: 'Camille',
+            lastName: user.lastName,
+            email: user.email,
+            phone: '0612345678',
+            city: 'Paris',
+            postalCode: '75001',
+        });
+
+        const cleared = await controller.updateMyProfile(user, {
+            phone: null,
+            city: null,
+            postalCode: null,
+        });
+        expect(cleared).toMatchObject({
+            firstName: 'Camille',
+            phone: null,
+            city: null,
+            postalCode: null,
+        });
+    });
+
     it.concurrent('should forbid updating another user', async () => {
         const currentUser = await userHelper.createUserSpec();
         const otherUser = await userHelper.createUserSpec();

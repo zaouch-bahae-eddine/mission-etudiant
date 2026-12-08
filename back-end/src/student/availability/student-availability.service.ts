@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { StudentProfile } from '../profile/student-profile.model.js';
 import { InjectModel } from '@nestjs/sequelize';
 import { StudentAvailability } from './student-availability.model.js';
 import {
@@ -22,8 +23,54 @@ export class StudentAvailabilityService {
     constructor(
         @InjectModel(StudentAvailability)
         private readonly studentAvailabilityModel: typeof StudentAvailability,
+        @InjectModel(StudentProfile)
+        private readonly profileModel: typeof StudentProfile,
         private readonly sequelize: Sequelize,
     ) {}
+
+    listForStudent(studentId: number): Promise<StudentAvailability[]> {
+        return this.studentAvailabilityModel.findAll({
+            where: { studentId },
+            order: [['dayOfWeek', 'ASC'], ['startTime', 'ASC']],
+        });
+    }
+
+    async createCalendarSlot(studentId: number, data: StudentAvailabilityRegistrationDto): Promise<StudentAvailability> {
+        return this.sequelize.transaction(async (transaction) => {
+            await this.profileModel.findOrCreate({
+                where: { userId: studentId },
+                defaults: { userId: studentId },
+                transaction,
+            });
+            await this.profileModel.findByPk(studentId, {
+                lock: transaction.LOCK.UPDATE,
+                transaction,
+            });
+            const [slot] = await this.studentAvailabilityModel.findOrCreate({
+                where: { studentId, ...data },
+                defaults: { studentId, ...data },
+                transaction,
+            });
+            return slot;
+        });
+    }
+
+    async updateCalendarSlot(
+        studentId: number,
+        id: number,
+        data: StudentAvailabilityRegistrationDto,
+    ): Promise<StudentAvailability | null> {
+        const [, slots] = await this.studentAvailabilityModel.update(data, {
+            where: { id, studentId },
+            returning: true,
+        });
+        return slots[0] ?? null;
+    }
+
+    async deleteCalendarSlot(studentId: number, id: number): Promise<boolean> {
+        return (await this.studentAvailabilityModel.destroy({ where: { id, studentId } })) > 0;
+    }
+
 
     findOne(id: number): Promise<StudentAvailability | null> {
         return this.studentAvailabilityModel.findByPk(id);

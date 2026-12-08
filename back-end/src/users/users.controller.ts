@@ -7,6 +7,7 @@ import {
     HttpCode,
     HttpException,
     HttpStatus,
+    NotFoundException,
     UnauthorizedException,
     Param,
     ParseIntPipe,
@@ -22,6 +23,8 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { UsersService } from './users.service.js';
 import {
     userSchema,
+    userProfileUpdateSchema,
+    type UserProfileUpdateDto,
     type UserUpdateDto,
     UserUpdateSchema,
     type UserDto,
@@ -44,10 +47,36 @@ export class UsersController {
     async getProfile(@CurrentUser() user: User | null) {
         if (!user) throw new UnauthorizedException();
         return {
+            ...this.accountInfo(user),
+            avatarUrl: await this.usersService.getAvatarUrl(user.avatarKey),
+        };
+    }
+
+    @Patch('me')
+    @UseGuards(JwtAuthGuard)
+    @Header('Cache-Control', 'private, no-store')
+    async updateMyProfile(
+        @CurrentUser() user: User,
+        @Body({ schema: userProfileUpdateSchema }) data: UserProfileUpdateDto,
+    ) {
+        const updated = await this.usersService.update(user.id, {
+            ...data,
+            ...(data.phone !== undefined && data.phone !== user.phone
+                ? { phoneVerifiedAt: null }
+                : {}),
+        });
+        if (!updated) throw new NotFoundException();
+        return this.accountInfo(updated);
+    }
+
+    private accountInfo(user: User) {
+        return {
             firstName: user.firstName,
             lastName: user.lastName,
             email: user.email,
-            avatarUrl: await this.usersService.getAvatarUrl(user.avatarKey),
+            phone: user.phone,
+            city: user.city,
+            postalCode: user.postalCode,
         };
     }
 

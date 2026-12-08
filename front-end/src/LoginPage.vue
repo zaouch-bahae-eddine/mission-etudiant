@@ -14,9 +14,10 @@ const sessionStore = useSessionStore();
 const route = useRoute();
 const router = useRouter();
 const verificationDestination = computed(() => {
-  console.log("Route query:", route.query);
   const redirect = route.query.redirect;
-  return redirect === Routes.STUDENT_VERIFICATION.name || redirect === Routes.PROFILE.name ? redirect : null;
+  return redirect === Routes.STUDENT_VERIFICATION.name
+    || redirect === Routes.PROFILE.name
+    || redirect === Routes.AVAILABILITY.name ? redirect : null;
 });
 const email = ref("");
 const password = ref("");

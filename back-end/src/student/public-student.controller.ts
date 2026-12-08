@@ -1,0 +1,102 @@
+import {
+    BadRequestException,
+    Controller,
+    DefaultValuePipe,
+    Get,
+    Header,
+    NotFoundException,
+    Param,
+    ParseIntPipe,
+    Query,
+} from '@nestjs/common';
+import { InjectModel } from '@nestjs/sequelize';
+import { User } from '../users/user.model.js';
+import { UsersService } from '../users/users.service.js';
+import { StudentAvailabilityService } from './availability/student-availability.service.js';
+import { StudentProfile } from './profile/student-profile.model.js';
+import { StudentSkillService } from './student-skills/student-skill.service.js';
+import { StudentVerificationRepository } from './verification/student-verification.repository.js';
+
+const pageSize = 12;
+const publicAccount = {
+    model: User,
+    required: true,
+    attributes: ['firstName', 'lastName', 'avatarKey', 'city'],
+};
+
+@Controller('students/public')
+export class PublicStudentController {
+    constructor(
+        @InjectModel(StudentProfile)
+        private readonly profiles: typeof StudentProfile,
+        private readonly usersService: UsersService,
+        private readonly skillsService: StudentSkillService,
+        private readonly availabilityService: StudentAvailabilityService,
+        private readonly verifications: StudentVerificationRepository,
+    ) {}
+
+    @Get()
+    @Header('Cache-Control', 'no-store')
+    async list(@Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number) {
+        if (!Number.isSafeInteger(page) || page < 1 || page > 1_000_000) {
+            throw new BadRequestException('Page invalide');
+        }
+        const profiles = await this.profiles.findAll({
+            attributes: ['userId', 'university', 'studentField', 'hourly_rate', 'isAvailable'],
+            include: [publicAccount],
+            order: [['userId', 'DESC']],
+            offset: (page - 1) * pageSize,
+            limit: pageSize + 1,
+        });
+        return {
+            students: await Promise.all(profiles.slice(0, pageSize).map((profile) => this.preview(profile))),
+            hasNextPage: profiles.length > pageSize,
+        };
+    }
+
+    @Get(':id')
+    @Header('Cache-Control', 'no-store')
+    async get(@Param('id', ParseIntPipe) id: number) {
+        if (!Number.isSafeInteger(id) || id < 1 || id > 2_147_483_647) {
+            throw new NotFoundException();
+        }
+        const profile = await this.profiles.findByPk(id, { include: [publicAccount] });
+        if (!profile) throw new NotFoundException();
+
+        const [preview, skills, availability, status] = await Promise.all([
+            this.preview(profile),
+            this.skillsService.listSkills(id),
+            this.availabilityService.listForStudent(id),
+            this.verifications.findLatestStatusByUserId(id),
+        ]);
+        return {
+            ...preview,
+            bio: profile.bio,
+            studyLevel: profile.studentLevel,
+            experience: profile.experience,
+            hasDrivingLicense: profile.hasDrivingLicense,
+            hasVehicle: profile.hasVehicle,
+            travelRadiusKm: profile.travel_radius_km,
+            verified: status === 'VERIFIED',
+            skills: skills.map(({ id, name }) => ({ id: Number(id), name })),
+            availability: availability.map(({ id, dayOfWeek, startTime, endTime }) => ({
+                id: Number(id), dayOfWeek, startTime, endTime,
+            })),
+        };
+    }
+
+    private async preview(profile: StudentProfile) {
+        const { firstName, lastName, avatarKey, city } = profile.user;
+        const initial = Array.from(lastName?.trim() ?? '')[0];
+        return {
+            id: profile.userId,
+            name: [firstName?.trim(), initial ? initial.toUpperCase() + '.' : ''].filter(Boolean).join(' '),
+            city,
+            avatarUrl: await this.usersService.getAvatarUrl(avatarKey).catch(() => null),
+            university: profile.university,
+            studyField: profile.studentField,
+            hourlyRate: profile.hourly_rate,
+            isAvailable: profile.isAvailable,
+        };
+    }
+}

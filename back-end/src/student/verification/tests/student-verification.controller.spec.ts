@@ -12,6 +12,7 @@ import { s3ManagerService } from '../../../s3/s3-manager.service.js';
 import { AppModule } from '../../../app.module.js';
 import { type User } from '../../../users/user.model.js';
 import { UsersService } from '../../../users/users.service.js';
+import { StudentProfileService } from '../../profile/student-profile.service.js';
 import { StudentVerification } from '../student-verification.model.js';
 import { VERIFY_IDENTITY_QUEUE } from '../student-verification.module.js';
 import { StudentVerificationRepository } from '../student-verification.repository.js';
@@ -131,6 +132,80 @@ describe('StudentController verification (HTTP)', () => {
         const [name, data] = add.mock.calls[0];
         return worker.process({ name, data } as Job);
     }
+
+    it('creates and updates the authenticated student profile', async () => {
+        const userId = student?.id;
+        if (!userId) throw new Error('Missing test user');
+
+        const token = jwt.sign({ sub: userId, type: 'access' });
+        const profilePath = '/students/me/profile';
+        const save = () =>
+            request(app.getHttpServer())
+                .patch(profilePath)
+                .set('Authorization', 'Bearer ' + token);
+
+        const before = await request(app.getHttpServer())
+            .get(profilePath)
+            .set('Authorization', 'Bearer ' + token)
+            .expect(HttpStatus.OK);
+        expect(before.body).toEqual({ profile: null, studentVerification: null });
+
+        const created = await save()
+            .send({ university: 'Université', hasVehicle: false })
+            .expect(HttpStatus.OK);
+        expect(created.body.profile).toMatchObject({
+            userId,
+            university: 'Université',
+            hasVehicle: false,
+            isAvailable: true,
+        });
+
+        const updated = await save()
+            .send({ travel_radius_km: 0, university: null })
+            .expect(HttpStatus.OK);
+        expect(updated.body.profile).toMatchObject({
+            userId,
+            university: null,
+            hasVehicle: false,
+            travel_radius_km: 0,
+        });
+    });
+
+    it('returns the latest verification status inside the authenticated profile', async () => {
+        const userId = student?.id;
+        if (!userId) throw new Error('Missing test user');
+
+        const token = jwt.sign({ sub: userId, type: 'access' });
+        const getProfile = () =>
+            request(app.getHttpServer())
+                .get('/students/me/profile')
+                .set('Authorization', 'Bearer ' + token)
+                .expect(HttpStatus.OK);
+
+        expect((await getProfile()).body).toMatchObject({
+            profile: null,
+            studentVerification: null,
+        });
+
+        const verifications = app.get(StudentVerificationRepository);
+        await verifications.create({ userId, status: 'REJECTED' });
+        expect((await getProfile()).body).toEqual({
+            profile: null,
+            studentVerification: 'REJECTED',
+        });
+
+        await app.get(StudentProfileService).create({ userId });
+        const { body } = await submitSpecimens().expect(HttpStatus.CREATED);
+        expect((await getProfile()).body).toMatchObject({
+            profile: { userId, studentVerification: 'PENDING' },
+        });
+
+        mockRecognition();
+        await processSubmittedJob(body.verificationId);
+        expect((await getProfile()).body).toMatchObject({
+            profile: { userId, studentVerification: 'VERIFIED' },
+        });
+    });
 
     it('queues the verification after committing the request and its documents', async () => {
         add.mockImplementationOnce(async (_name, { verificationId }) => {

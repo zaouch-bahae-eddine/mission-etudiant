@@ -2,6 +2,7 @@ import { createApp } from "vue";
 import { createPinia } from "pinia";
 
 import PrimeVue from "primevue/config";
+import ToastService from "primevue/toastservice";
 import Aura from "@primeuix/themes/aura";
 
 import App from "./App.vue";
@@ -23,4 +24,5 @@ app.use(PrimeVue, {
   license: import.meta.env.VITE_PRIME_LICENSE,
 });
 
+app.use(ToastService);
 app.mount("#app");

@@ -6,7 +6,8 @@ import Card from "primevue/card";
 import Message from "primevue/message";
 import { useSessionStore } from "./stores/session";
 
-const props = defineProps<{ embedded?: boolean }>();
+const props = defineProps<{ embedded?: boolean; status?: string | null }>();
+const emit = defineEmits<{ submitted: [status: string] }>();
 
 const sessionStore = useSessionStore();
 const router = useRouter();
@@ -35,8 +36,8 @@ function changeAccount() {
 }
 
 async function submit(event: Event) {
-  const session = sessionStore.session;
-  if (submitting.value || !session) return;
+  if (submitting.value || !sessionStore.session) return;
+  if (props.embedded && props.status !== null && props.status !== "REJECTED") return;
   const form = event.currentTarget as HTMLFormElement;
   const fields = new FormData(form);
   const front = fields.get("identity-front");
@@ -74,11 +75,11 @@ async function submit(event: Event) {
 
   submitting.value = true;
   try {
-    const response = await fetch(import.meta.env.BASE_URL + "api/students/verify/identity", {
+    const response = await sessionStore.fetchAuthenticated("api/students/verify/identity", {
       method: "POST",
-      headers: { Authorization: "Bearer " + session.accessToken },
       body,
     });
+    if (!response) return;
     if (response.status === 401 || response.status === 403) {
       needsSession.value = true;
       error.value = "Reconnecte-toi pour envoyer tes pièces.";
@@ -103,6 +104,7 @@ async function submit(event: Event) {
       message: typeof data.message === "string" ? data.message : null,
     };
     form.reset();
+    emit("submitted", result.value.status);
   } catch {
     error.value = "Le service de vérification est indisponible pour le moment.";
   } finally {
@@ -134,7 +136,20 @@ async function submit(event: Event) {
             <Button :as="RouterLink" :pt="{ root: { to: loginRoute } }" label="Se connecter" />
           </div>
 
+          <Message
+            v-else-if="embedded && status && status !== 'REJECTED'"
+            :severity="statuses[status]?.severity ?? 'info'"
+          >
+            <template v-if="['PENDING', 'PROCESSING', 'MANUAL_REVIEW', 'AUTO_CHECK_PASSED'].includes(status)">
+              Ta demande de vérification est en cours de traitement.
+            </template>
+            <template v-else>{{ statuses[status]?.label ?? 'Statut de la vérification indisponible.' }}</template>
+          </Message>
+
           <template v-else>
+            <Message v-if="embedded && status === 'REJECTED'" class="mb-4" severity="warn">
+              Ta demande précédente a été refusée. Tu peux envoyer de nouvelles pièces.
+            </Message>
             <p class="mb-6 text-slate-700">Envoie ta pièce d’identité et ton certificat de scolarité.</p>
             <form class="grid gap-5" :aria-busy="submitting" @submit.prevent="submit">
               <div class="grid gap-2 rounded-xl border border-violet-100 bg-violet-50/50 p-4">
