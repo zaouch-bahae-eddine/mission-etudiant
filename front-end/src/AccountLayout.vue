@@ -4,6 +4,7 @@ import { RouterView, useRoute, useRouter } from "vue-router";
 import Button from "primevue/button";
 import Drawer from "primevue/drawer";
 import AccountSidebar from "./components/AccountSidebar.vue";
+import SiteBrand from "./components/SiteBrand.vue";
 import { Routes } from "./router";
 import { useAccountStore } from "./stores/account";
 import { useSessionStore } from "./stores/session";
@@ -56,7 +57,7 @@ function signOut() {
     </aside>
     <template v-else>
       <header class="sticky top-0 z-30 flex items-center justify-between border-b border-violet-100 bg-white px-4 py-2">
-        <span class="text-sm font-bold text-violet-900">Mission Étudiant</span>
+        <SiteBrand class="text-sm font-bold text-violet-900" />
         <Button
           label="Menu"
           outlined
