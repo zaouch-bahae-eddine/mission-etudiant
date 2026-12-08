@@ -41,16 +41,18 @@ export class PublicStudentController {
         if (!Number.isSafeInteger(page) || page < 1 || page > 1_000_000) {
             throw new BadRequestException('Page invalide');
         }
-        const profiles = await this.profiles.findAll({
+        const { rows: profiles, count: totalRecords } = await this.profiles.findAndCountAll({
             attributes: ['userId', 'university', 'studentField', 'hourly_rate', 'isAvailable'],
             include: [publicAccount],
             order: [['userId', 'DESC']],
             offset: (page - 1) * pageSize,
-            limit: pageSize + 1,
+            limit: pageSize,
         });
         return {
-            students: await Promise.all(profiles.slice(0, pageSize).map((profile) => this.preview(profile))),
-            hasNextPage: profiles.length > pageSize,
+            students: await Promise.all(profiles.map((profile) => this.preview(profile))),
+            totalRecords,
+            pageSize,
+            hasNextPage: page * pageSize < totalRecords,
         };
     }
 
