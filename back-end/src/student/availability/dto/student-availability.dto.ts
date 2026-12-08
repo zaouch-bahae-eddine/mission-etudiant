@@ -11,7 +11,7 @@ const fields = z
         studentId: z.number().int().positive(),
         dayOfWeek: z.number().int().min(1).max(7),
         startTime: timeSchema,
-        endTime: timeSchema,
+        endTime: z.union([timeSchema, z.literal('24:00')]),
     })
     .strict();
 

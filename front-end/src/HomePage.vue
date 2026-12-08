@@ -42,6 +42,7 @@ const examples = [
         <div class="section-links">
           <a href="#missions">Les missions</a>
           <a href="#particulier">Pour les particuliers</a>
+          <RouterLink :to="{ name: 'students' }">Profils étudiants</RouterLink>
         </div>
         <RouterLink
           class="action account-action"
@@ -114,6 +115,7 @@ const examples = [
             de votre enfant&nbsp;? Pour préparer une mission, précisez la tâche,
             le lieu, les horaires et la rémunération.
           </p>
+          <RouterLink class="action secondary-action" :to="{ name: 'students' }">Voir les profils étudiants</RouterLink>
         </div>
       </section>
     </main>
@@ -362,6 +364,9 @@ const examples = [
   color: #eee5fa;
   font-size: 1.1rem;
   line-height: 1.65;
+}
+.help-panel .action {
+  justify-self: start;
 }
 .site-footer {
   border-top: 1px solid #e8e1eb;

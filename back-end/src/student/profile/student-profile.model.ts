@@ -1,4 +1,5 @@
-import { Model, DataType, Column, Table } from 'sequelize-typescript';
+import { BelongsTo, Model, DataType, Column, Table } from 'sequelize-typescript';
+import { User } from '../../users/user.model.js';
 
 @Table({ tableName: 'student_profiles', timestamps: true, underscored: true })
 export class StudentProfile extends Model {
@@ -10,6 +11,9 @@ export class StudentProfile extends Model {
         onDelete: 'CASCADE',
     })
     declare userId: number;
+
+    @BelongsTo(() => User, 'userId')
+    declare user: User;
 
     @Column({
         type: DataType.TEXT,

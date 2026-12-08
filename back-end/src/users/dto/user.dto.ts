@@ -29,6 +29,21 @@ export const UserUpdateSchema = userSchema
         message: 'At least one field must be provided for update',
     });
 
+export const userProfileUpdateSchema = z
+    .object({
+        firstName: z.string().trim().min(1).max(100).optional(),
+        lastName: z.string().trim().min(1).max(100).optional(),
+        phone: z.string().trim().min(1).max(13).nullable().optional(),
+        city: z.string().trim().min(2).max(100).nullable().optional(),
+        postalCode: z.string().trim().min(5).max(10).nullable().optional(),
+    })
+    .strict()
+    .refine((data) => Object.keys(data).length > 0, {
+        message: 'At least one field must be provided for update',
+    });
+
+export type UserProfileUpdateDto = z.infer<typeof userProfileUpdateSchema>;
+
 export const userLoginSchema = z
     .object({
         email: z.string(),

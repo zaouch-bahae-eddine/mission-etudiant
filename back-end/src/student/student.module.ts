@@ -10,6 +10,7 @@ import { SkillService } from './skills/skill.service.js';
 import { StudentSkill } from './student-skills/student-skill.model.js';
 import { StudentSkillService } from './student-skills/student-skill.service.js';
 import { StudentController } from './student.controller.js';
+import { PublicStudentController } from './public-student.controller.js';
 import { StudentVerificationModule } from './verification/student-verification.module.js';
 import { UsersModule } from '../users/users.module.js';
 import { AuthModule } from '../auth/auth.module.js';
@@ -43,6 +44,6 @@ import { FileManagerService } from '../file/file-manager.service.js';
         SkillService,
         StudentSkillService,
     ],
-    controllers: [StudentController],
+    controllers: [StudentController, PublicStudentController],
 })
 export class StudentModule {}

@@ -26,6 +26,17 @@ export class StudentProfileService {
         return this.studentProfileModel.create(data, { transaction });
     }
 
+    async saveStudentProfile(
+        userId: number,
+        data: StudentProfileUpdateDto,
+    ): Promise<StudentProfile> {
+        const [profile] = await this.studentProfileModel.upsert(
+            { ...data, userId },
+            { returning: true },
+        );
+        return profile;
+    }
+
     async updateStudentProfile(
         userId: number,
         updateData: StudentProfileUpdateDto,

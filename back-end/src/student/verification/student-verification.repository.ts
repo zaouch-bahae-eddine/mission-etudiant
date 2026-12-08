@@ -6,7 +6,10 @@ import {
     type DeleteStudentVerificationDto,
     type UpdateStudentVerificationDto,
 } from './dto/student-verification.dto.js';
-import { StudentVerification } from './student-verification.model.js';
+import {
+    StudentVerification,
+    type VerificationStatus,
+} from './student-verification.model.js';
 
 @Injectable()
 export class StudentVerificationRepository {
@@ -17,6 +20,17 @@ export class StudentVerificationRepository {
 
     findById(id: number): Promise<StudentVerification | null> {
         return this.model.findByPk(id);
+    }
+
+    async findLatestStatusByUserId(
+        userId: number,
+    ): Promise<VerificationStatus | null> {
+        const verification = await this.model.findOne({
+            attributes: ['status'],
+            where: { userId },
+            order: [['id', 'DESC']],
+        });
+        return verification?.status ?? null;
     }
 
     async claim(id: number): Promise<StudentVerification | null> {

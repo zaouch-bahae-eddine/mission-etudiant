@@ -3,11 +3,19 @@ import {
     Body,
     Controller,
     Delete,
+    ForbiddenException,
+    Get,
+    Header,
+    HttpCode,
+    HttpStatus,
     InternalServerErrorException,
     Logger,
+    NotFoundException,
     Param,
+    ParseIntPipe,
     Patch,
     Post,
+    Put,
     UploadedFiles,
     UseGuards,
     UseInterceptors,
@@ -15,6 +23,7 @@ import {
 import { StudentProfileService } from './profile/student-profile.service.js';
 import { StudentAvailabilityService } from './availability/student-availability.service.js';
 import { StudentSkillService } from './student-skills/student-skill.service.js';
+import { StudentOwnerGuard } from './student-owner.guard.js';
 import {
     type StudentProfileUpdateDto,
     studentProfileUpdateSchema,
@@ -44,6 +53,7 @@ import { InjectQueue } from '@nestjs/bullmq';
 import { VERIFY_IDENTITY_QUEUE } from './verification/student-verification.module.js';
 
 @Controller('students/')
+@UseGuards(JwtAuthGuard)
 export class StudentController {
     private readonly logger = new Logger(StudentController.name);
 
@@ -60,7 +70,33 @@ export class StudentController {
         private readonly queue: Queue,
     ) {}
 
+    @Get('me/profile')
+    @Header('Cache-Control', 'private, no-store')
+    async getMyProfile(@CurrentUser() user: User) {
+        const [profile, studentVerification] = await Promise.all([
+            this.profileService.findByUserId(user.id),
+            this.verificationsRepository.findLatestStatusByUserId(user.id),
+        ]);
+        return {
+            profile: profile
+                ? { ...profile.get({ plain: true }), studentVerification }
+                : null,
+            studentVerification,
+        };
+    }
+
+    @Patch('me/profile')
+    @Header('Cache-Control', 'private, no-store')
+    async saveMyProfile(
+        @CurrentUser() user: User,
+        @Body({ schema: studentProfileUpdateSchema })
+        data: StudentProfileUpdateDto,
+    ) {
+        return { profile: await this.profileService.saveStudentProfile(user.id, data) };
+    }
+
     @Patch(':id/profile')
+    @UseGuards(StudentOwnerGuard)
     async updateProfile(
         @Param('id') userId: number,
         @Body({ schema: studentProfileUpdateSchema })
@@ -69,16 +105,89 @@ export class StudentController {
         return await this.profileService.updateStudentProfile(userId, data);
     }
 
+    @Get('me/availability')
+    @Header('Cache-Control', 'private, no-store')
+    async getMyAvailability(@CurrentUser() user: User) {
+        return this.availabilityService.listForStudent(user.id);
+    }
+
+    @Post('me/availability')
+    async createMyAvailability(
+        @CurrentUser() user: User,
+        @Body({ schema: studentAvailabilityRegistrationSchema }) data: StudentAvailabilityRegistrationDto,
+    ) {
+        return this.availabilityService.createCalendarSlot(user.id, data);
+    }
+
+    @Put('me/availability/:id')
+    async updateMyAvailability(
+        @CurrentUser() user: User,
+        @Param('id', ParseIntPipe) id: number,
+        @Body({ schema: studentAvailabilityRegistrationSchema }) data: StudentAvailabilityRegistrationDto,
+    ) {
+        const slot = await this.availabilityService.updateCalendarSlot(user.id, id, data);
+        if (!slot) throw new NotFoundException();
+        return slot;
+    }
+
+    @Delete('me/availability/:id')
+    @HttpCode(HttpStatus.NO_CONTENT)
+    async deleteMyAvailability(@CurrentUser() user: User, @Param('id', ParseIntPipe) id: number) {
+        if (!(await this.availabilityService.deleteCalendarSlot(user.id, id))) {
+            throw new NotFoundException();
+        }
+    }
+
+
     @Patch(':studentId/availability')
     async updateAvailability(
-        @Param('studentId') studentId: number,
+        @CurrentUser() user: User,
+        @Param('studentId', ParseIntPipe) studentId: number,
         @Body({ schema: studentAvailabilityRegistrationSchema })
         data: StudentAvailabilityRegistrationDto,
     ) {
+        if (studentId !== user.id) throw new ForbiddenException();
         return this.availabilityService.updateForStudent(studentId, data);
     }
 
+    @Get('me/skills')
+    @Header('Cache-Control', 'private, no-store')
+    async getMySkills(@CurrentUser() user: User) {
+        return this.studentSkillsService.listSkills(user.id);
+    }
+
+    @Get('me/skills/catalog')
+    @Header('Cache-Control', 'private, no-store')
+    async getMySkillCatalog(@CurrentUser() user: User) {
+        const [catalog, links] = await Promise.all([
+            this.studentSkillsService.listCatalog(),
+            this.studentSkillsService.findByStudent(user.id),
+        ]);
+        return { catalog, selectedIds: links.map(({ skillId }) => skillId) };
+    }
+
+    @Put('me/skills/:skillId')
+    @HttpCode(HttpStatus.NO_CONTENT)
+    async selectMySkill(
+        @CurrentUser() user: User,
+        @Param('skillId', ParseIntPipe) skillId: number,
+    ) {
+        await this.sequelize.transaction((transaction) =>
+            this.studentSkillsService.selectSkill(user.id, skillId, transaction),
+        );
+    }
+
+    @Delete('me/skills/:skillId')
+    @HttpCode(HttpStatus.NO_CONTENT)
+    async deleteMySkill(
+        @CurrentUser() user: User,
+        @Param('skillId', ParseIntPipe) skillId: number,
+    ) {
+        await this.studentSkillsService.delete(user.id, skillId);
+    }
+
     @Post(':studentId/skills')
+    @UseGuards(StudentOwnerGuard)
     async addStudentSkill(
         @Param('studentId') studentId: number,
         @Body({ schema: studentSkillCreateSchema }) data: StudentSkillCreateDto,
@@ -90,6 +199,7 @@ export class StudentController {
     }
 
     @Delete('/:studentId/skills/:skillId')
+    @UseGuards(StudentOwnerGuard)
     async deleteStudentSkill(
         @Param('studentId') studentId: number,
         @Param('skillId') skillId: number,
@@ -98,7 +208,6 @@ export class StudentController {
     }
 
     @Post('verify/identity')
-    @UseGuards(JwtAuthGuard)
     @UseInterceptors(
         FilesInterceptor('files', 3, {
             limits: {
