@@ -8,6 +8,10 @@ export const Routes = {
   STUDENTS: { name: "students", path: "/etudiants" },
   PUBLIC_STUDENT: { name: "public-student", path: "/etudiants/:id" },
   AVAILABILITY: { name: "availability", path: "/disponibilites" },
+  APPLICATIONS: { name: "applications", path: "/mes-candidatures" },
+  MISSIONS: { name: "missions", path: "/missions" },
+  MESSAGES: { name: "messages", path: "/messagerie" },
+  MY_MISSIONS: { name: "my-missions", path: "/mes-missions" },
   LOGIN: { name: "login", path: "/connexion" },
   STUDENT_VERIFICATION: { name: "student-verification", path: "/student-verification" },
 };
@@ -23,19 +27,18 @@ const router = createRouter({
       component: () => import("../StudentVerificationPage.vue"),
     },
     {
-      path: Routes.PROFILE.path,
-      name: Routes.PROFILE.name,
-      component: () => import("../ProfilePage.vue"),
-      beforeEnter: () => useSessionStore().session
-        ? true
-        : { name: Routes.LOGIN.name, query: { redirect: Routes.PROFILE.name } },
-    },
-    {
-      ...Routes.AVAILABILITY,
-      component: () => import("../AvailabilityPage.vue"),
-      beforeEnter: () => useSessionStore().session
-        ? true
-        : { name: Routes.LOGIN.name, query: { redirect: Routes.AVAILABILITY.name } },
+      path: "/espace",
+      component: () => import("../AccountLayout.vue"),
+      redirect: { name: Routes.PROFILE.name },
+      meta: { requiresSession: true },
+      children: [
+        { ...Routes.PROFILE, component: () => import("../ProfilePage.vue") },
+        { ...Routes.AVAILABILITY, component: () => import("../AvailabilityPage.vue") },
+        { ...Routes.MISSIONS, component: () => import("../AccountWorkspacePage.vue"), props: { workspace: "feed" } },
+        { ...Routes.MY_MISSIONS, component: () => import("../AccountWorkspacePage.vue"), props: { workspace: "myMissions" } },
+        { ...Routes.APPLICATIONS, component: () => import("../AccountWorkspacePage.vue"), props: { workspace: "applications" } },
+        { ...Routes.MESSAGES, component: () => import("../AccountWorkspacePage.vue"), props: { workspace: "messages" } },
+      ],
     },
     {
       path: Routes.LOGIN.path,
@@ -44,6 +47,12 @@ const router = createRouter({
     },
     { path: Routes.HOME.path, name: Routes.HOME.name, component: HomePage },
   ],
+});
+
+router.beforeEach((to) => {
+  if (to.meta.requiresSession && !useSessionStore().session) {
+    return { name: Routes.LOGIN.name, query: { redirect: String(to.name) } };
+  }
 });
 
 export default router;

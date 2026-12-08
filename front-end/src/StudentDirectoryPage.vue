@@ -3,6 +3,7 @@ import { computed, ref, watch } from "vue";
 import { RouterLink, useRoute } from "vue-router";
 import Message from "primevue/message";
 import PublicStudentAvatar from "./components/PublicStudentAvatar.vue";
+import RoutePaginator from "./components/RoutePaginator.vue";
 import { fetchPublicStudents, formatHourlyRate, type StudentDirectory } from "./publicStudents";
 import { Routes } from "./router";
 
@@ -21,7 +22,7 @@ watch(page, async (currentPage, _, onCleanup) => {
   error.value = "";
   try {
     const data = await fetchPublicStudents<StudentDirectory>(`?page=${currentPage}`, request.signal);
-    if (!request.signal.aborted) directory.value = data ?? { students: [], hasNextPage: false };
+    if (!request.signal.aborted) directory.value = data ?? { students: [], totalRecords: 0, pageSize: 12 };
   } catch {
     if (!request.signal.aborted) error.value = "Impossible de charger les profils étudiants.";
   }
@@ -65,15 +66,7 @@ watch(page, async (currentPage, _, onCleanup) => {
         </ul>
         <p v-else class="rounded-2xl border border-slate-200 bg-white p-6 text-slate-700">Aucun profil étudiant sur cette page.</p>
 
-        <nav v-if="page > 1 || directory.hasNextPage" class="flex flex-wrap items-center justify-between gap-3" aria-label="Pagination">
-          <RouterLink v-if="page > 1" class="rounded-md bg-white px-3 py-2 font-semibold text-violet-800 hover:underline" :to="{ query: page > 2 ? { page: page - 1 } : {} }">
-            ← Page précédente
-          </RouterLink>
-          <span class="text-sm text-slate-600">Page {{ page }}</span>
-          <RouterLink v-if="directory.hasNextPage" class="rounded-md bg-white px-3 py-2 font-semibold text-violet-800 hover:underline" :to="{ query: { page: page + 1 } }">
-            Page suivante →
-          </RouterLink>
-        </nav>
+        <RoutePaginator :page="page" :page-size="directory.pageSize" :total-records="directory.totalRecords" />
       </template>
       <p v-else role="status">Chargement des profils…</p>
     </div>

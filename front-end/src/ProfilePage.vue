@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from "vue";
-import { RouterLink, useRouter } from "vue-router";
-import Button from "primevue/button";
+import { storeToRefs } from "pinia";
 import Card from "primevue/card";
 import Message from "primevue/message";
 import Toast from "primevue/toast";
@@ -16,22 +15,16 @@ import StudentSkills, { type SkillSelection } from "./components/StudentSkills.v
 import VerifiedProfileBadge from "./components/VerifiedProfileBadge.vue";
 import type { StudentProfileUpdate } from "./components/StudentProfileForm.vue";
 import StudentVerificationPage from "./StudentVerificationPage.vue";
+import { studentProfilePath, useAccountStore } from "./stores/account";
 import { useSessionStore } from "./stores/session";
 
-type Profile = AccountInfo & { email: string; avatarUrl: string | null };
-
 const sessionStore = useSessionStore();
-const router = useRouter();
 const toast = useToast();
-const profile = ref<Profile>();
-const error = ref("");
+const { profile, error, studentProfile, studentVerification, studentProfileError } = storeToRefs(useAccountStore());
 const savingAccount = ref(false);
 const accountError = ref("");
 const savingAvatar = ref(false);
 const avatarError = ref("");
-const studentProfile = ref<StudentProfile | null>();
-const studentVerification = ref<string | null>();
-const studentProfileError = ref("");
 const availabilitySlots = ref<AvailabilitySlot[]>();
 const availabilityError = ref("");
 const skillSelection = ref<SkillSelection>();
@@ -41,7 +34,6 @@ const saving = ref(false);
 const saveError = ref("");
 const request = new AbortController();
 
-const studentProfilePath = "api/students/me/profile";
 const skillsPath = "api/students/me/skills";
 
 async function requestProfile<T>(path: string, options?: RequestInit): Promise<T | null | undefined> {
@@ -52,36 +44,13 @@ async function requestProfile<T>(path: string, options?: RequestInit): Promise<T
     ...options,
     signal: request.signal,
   });
-  if (!response || request.signal.aborted) return;
-  if (response.status === 401) {
-    if (!sessionStore.session) {
-      await router.replace({ name: "login", query: { redirect: "profile" } });
-    }
-    return;
-  }
+  if (!response || request.signal.aborted || response.status === 401) return;
   if (!response.ok) throw new Error();
   const data: T | null = response.status === 204 ? null : await response.json();
   if (sessionStore.session === session && !request.signal.aborted) return data;
 }
 
 onMounted(() => {
-  void requestProfile<Profile>("api/users/me").then((data) => {
-    profile.value = data ?? undefined;
-  }).catch(() => {
-    if (!request.signal.aborted) error.value = "Impossible de charger les informations du profil.";
-  });
-
-  void requestProfile<{
-    profile: (StudentProfile & { studentVerification: string | null }) | null;
-    studentVerification?: string | null;
-  }>(studentProfilePath).then((data) => {
-    if (!data) return;
-    studentProfile.value = data.profile;
-    studentVerification.value = data.studentVerification ?? data.profile?.studentVerification ?? null;
-  }).catch(() => {
-    if (!request.signal.aborted) studentProfileError.value = "Impossible de charger le profil étudiant.";
-  });
-
   void requestProfile<SkillSelection>(`${skillsPath}/catalog`).then((data) => {
     if (data) skillSelection.value = data;
   }).catch(() => {
@@ -192,23 +161,12 @@ async function toggleSkill(id: number) {
   }
 }
 
-function signOut() {
-  sessionStore.signOut();
-  return router.replace({ name: "home" });
-}
 </script>
 
 <template>
   <main class="min-h-screen bg-violet-50 px-5 py-10 text-slate-900 sm:py-16">
     <Toast :breakpoints="{ '480px': { width: 'calc(100vw - 2rem)', right: '1rem' } }" />
     <div class="mx-auto grid max-w-2xl gap-6">
-      <header class="flex flex-wrap items-center justify-between gap-3">
-        <RouterLink class="font-semibold text-violet-800 hover:underline" :to="{ name: 'home' }">
-          ← Retour à l’accueil
-        </RouterLink>
-        <Button label="Se déconnecter" size="small" outlined @click="signOut" />
-      </header>
-
       <Card>
         <template #title>
           <div class="flex items-center gap-2">

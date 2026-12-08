@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from "vue";
-import { RouterLink, useRouter } from "vue-router";
 import Button from "primevue/button";
 import Card from "primevue/card";
 import Dialog from "primevue/dialog";
@@ -9,13 +8,11 @@ import Toast from "primevue/toast";
 import { useToast } from "primevue/usetoast";
 import { availabilityEndpoint, fullDayHours, isFullDay, weekdays, type AvailabilityRange, type AvailabilitySlot } from "./availability";
 import AvailabilityCalendar from "./components/AvailabilityCalendar.vue";
-import { Routes } from "./router";
 import { useSessionStore } from "./stores/session";
 
 type SlotDraft = AvailabilityRange & { id?: number };
 
 const sessionStore = useSessionStore();
-const router = useRouter();
 const toast = useToast();
 const request = new AbortController();
 const slots = ref<AvailabilitySlot[]>();
@@ -35,11 +32,7 @@ async function send(path: string, method: string, body?: AvailabilityRange) {
     body: body ? JSON.stringify(body) : undefined,
     signal: request.signal,
   });
-  if (!response) return;
-  if (response.status === 401) {
-    await router.replace({ name: Routes.LOGIN.name, query: { redirect: Routes.AVAILABILITY.name } });
-    return;
-  }
+  if (!response || response.status === 401) return;
   if (!response.ok) throw new Error();
   return response;
 }
@@ -136,9 +129,6 @@ async function removeSlot(id: number) {
     <Toast :breakpoints="{ '480px': { width: 'calc(100vw - 2rem)', right: '1rem' } }" />
     <div class="mx-auto grid max-w-6xl gap-5">
       <header class="grid gap-3">
-        <RouterLink class="w-fit font-semibold text-violet-800 hover:underline" :to="{ name: Routes.PROFILE.name }">
-          ← Retour à mon profil
-        </RouterLink>
         <div class="flex flex-wrap items-center justify-between gap-3">
           <h1 class="text-3xl font-bold">Mes disponibilités</h1>
           <Button v-if="slots" label="Ajouter un créneau" :disabled="saving" @click="openCreate()" />
