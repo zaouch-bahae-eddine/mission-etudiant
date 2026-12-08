@@ -28,7 +28,29 @@ const ocrIdentitySchema = z.object({
     mrz_lines: z.array(z.string()).nullish(),
 });
 
-const ocrTextSchema = z.object({ text: z.string() });
+const ocrCertificateSchema = z.object({
+    first_name: z.string().trim().nullish(),
+    last_name: z.string().trim().nullish(),
+    university: z.string().trim().nullish(),
+    academic_year: z.string().trim().nullish(),
+    document_date: z.string().trim().nullish(),
+    study_level: z.string().trim().nullish(),
+});
+
+const frenchMonths = [
+    'janvier',
+    'fevrier',
+    'mars',
+    'avril',
+    'mai',
+    'juin',
+    'juillet',
+    'aout',
+    'septembre',
+    'octobre',
+    'novembre',
+    'decembre',
+];
 
 type Decision = {
     status: 'VERIFIED' | 'REJECTED' | 'MANUAL_REVIEW' | 'TECHNICAL_ERROR';
@@ -135,7 +157,7 @@ export class VerifyStudentIdentityService {
         const identity: z.infer<typeof ocrIdentitySchema> = {};
         for (const document of identityDocuments) {
             const { mrz_lines: mrzLines, ...fields } = ocrIdentitySchema.parse(
-                await this.requestOcr(document, '/ocr/identity-card/viz'),
+                await this.requestOcr(document, '/ocr/identity-card'),
             );
             for (const field of Object.keys(
                 fields,
@@ -209,13 +231,12 @@ export class VerifyStudentIdentityService {
         };
         if (
             matchingText.some(
-                ([expected, actual]) =>
-                    !isIdentityTextMatch(expected, actual),
+                ([expected, actual]) => !this.isIdentityTextMatch(expected, actual),
             ) ||
             !fields.birthDate ||
-            fields.birthDate !== mrzDate(identity.date_of_birth) ||
+            fields.birthDate !== this.mrzDate(identity.date_of_birth) ||
             !fields.expirationDate ||
-            fields.expirationDate !== mrzDate(identity.expiration_date) ||
+            fields.expirationDate !== this.mrzDate(identity.expiration_date) ||
             (sex &&
                 fields.sex &&
                 sex !== fields.sex.toUpperCase() &&
@@ -235,24 +256,20 @@ export class VerifyStudentIdentityService {
             };
         }
 
-        const { text } = ocrTextSchema.parse(
-            await this.requestOcr(certificates[0], '/ocr'),
+        const certificate = ocrCertificateSchema.parse(
+            await this.requestOcr(
+                certificates[0],
+                '/ocr/school-enrollment-certificate',
+            ),
         );
-        const certificateText = normalizeCertificateText(text);
-        if (!certificateText.includes(' certificat de scolarite ')) {
-            return {
-                status: 'MANUAL_REVIEW',
-                reason: 'Mention « certificat de scolarité » manquante',
-            };
-        }
         if (
-            !certificateNameMatches(
-                certificateText,
+            !this.certificateNameMatches(
+                certificate.first_name,
                 user.firstName,
                 identity.first_name,
             ) ||
-            !certificateNameMatches(
-                certificateText,
+            !this.certificateNameMatches(
+                certificate.last_name,
                 user.lastName,
                 identity.last_name,
             )
@@ -262,14 +279,16 @@ export class VerifyStudentIdentityService {
                 reason: 'Nom ou prénom manquant ou différent sur les justificatifs',
             };
         }
-        const certificateDate = readCertificateDate(text);
-        if (!certificateDate || certificateDate > isoDate(now)) {
+        const certificateDate = this.readCertificateDate(
+            certificate.document_date,
+        );
+        if (!certificateDate || certificateDate > this.isoDate(now)) {
             return {
                 status: 'MANUAL_REVIEW',
                 reason: 'Date du certificat manquante, invalide ou future',
             };
         }
-        if (certificateDate < threeMonthsAgo(now)) {
+        if (certificateDate < this.threeMonthsAgo(now)) {
             return {
                 status: 'REJECTED',
                 reason: 'Certificat de scolarité de plus de trois mois',
@@ -281,7 +300,7 @@ export class VerifyStudentIdentityService {
 
     private async requestOcr(
         { objectKey, fileExtension }: VerificationDocumentModel,
-        path: '/ocr' | '/ocr/identity-card/viz',
+        path: '/ocr/school-enrollment-certificate' | '/ocr/identity-card',
     ): Promise<unknown> {
         const bytes = await this.storage.downloadFile(objectKey);
         const baseUrl =
@@ -324,155 +343,124 @@ export class VerifyStudentIdentityService {
             await this.verificationDocumentRepo.delete({ id: document.id });
         }
     }
-}
 
-function isoDate(date: Date): string {
-    return date.toISOString().slice(0, 10);
-}
-
-function threeMonthsAgo(now: Date): string {
-    // Soustrait trois mois calendaires et ramène le jour au dernier du mois cible si nécessaire.
-    const cutoff = new Date(
-        Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 3, 1),
-    );
-    const lastDay = new Date(
-        Date.UTC(cutoff.getUTCFullYear(), cutoff.getUTCMonth() + 1, 0),
-    ).getUTCDate();
-    cutoff.setUTCDate(Math.min(now.getUTCDate(), lastDay));
-    return isoDate(cutoff);
-}
-
-function withoutAccents(value: string): string {
-    return value.toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '');
-}
-
-function normalizeIdentityText(value?: string | null): string {
-    return withoutAccents(value ?? '').replace(/[\s<-]/g, '');
-}
-
-function isIdentityTextMatch(
-    expected?: string | null,
-    actual?: string | null,
-): boolean {
-    const normalizedExpected = normalizeIdentityText(expected);
-    const normalizedActual = normalizeIdentityText(actual);
-
-    if (!normalizedExpected || !normalizedActual) return false;
-
-    return levenshteinDistance(normalizedExpected, normalizedActual) <= 1;
-}
-
-function levenshteinDistance(left: string, right: string): number {
-    const previousRow = Array.from(
-        { length: right.length + 1 },
-        (_, index) => index,
-    );
-
-    for (let leftIndex = 1; leftIndex <= left.length; leftIndex++) {
-        let previousDiagonal = previousRow[0];
-        previousRow[0] = leftIndex;
-
-        for (let rightIndex = 1; rightIndex <= right.length; rightIndex++) {
-            const current = previousRow[rightIndex];
-            const substitutionCost =
-                left[leftIndex - 1] === right[rightIndex - 1] ? 0 : 1;
-
-            previousRow[rightIndex] = Math.min(
-                previousRow[rightIndex] + 1,
-                previousRow[rightIndex - 1] + 1,
-                previousDiagonal + substitutionCost,
-            );
-            previousDiagonal = current;
-        }
+    private isoDate(date: Date): string {
+        return date.toISOString().slice(0, 10);
     }
 
-    return previousRow[right.length];
-}
-
-function parseDate(value: string): string | undefined {
-    const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-    const french = /^(\d{2})([/-])(\d{2})\2(\d{4})$/.exec(value);
-    const date =
-        iso?.[0] ?? (french && [french[4], french[3], french[1]].join('-'));
-    if (!date) return undefined;
-    const parsed = new Date(date + 'T00:00:00Z');
-    return Number.isFinite(parsed.getTime()) && isoDate(parsed) === date
-        ? date
-        : undefined;
-}
-
-function mrzDate(value?: string | null): string | undefined {
-    const date = value?.trim();
-    if (!date) return undefined;
-    if (/^\d{6}$/.test(date)) return date;
-    return parseDate(date)?.slice(2).replaceAll('-', '');
-}
-
-function readCertificateDate(text: string) {
-    const lines = text.split(/\r?\n/).map((line) => line.trim());
-    const datePattern = /\b(?:\d{4}-\d{2}-\d{2}|\d{2}[/-]\d{2}[/-]\d{4})\b/;
-    const datedLine =
-        lines.find(
-            (line) =>
-                /^(?:date du certificat|date de d[ée]livrance|fait (?:[àa]|le)\s)/i.test(
-                    line,
-                ) && datePattern.test(line),
-        ) ??
-        lines.find(
-            (line) =>
-                /^(?:date\s*:)?\s*[\d/-]+$/i.test(line) &&
-                datePattern.test(line),
+    private threeMonthsAgo(now: Date): string {
+        // Soustrait trois mois calendaires et ramène le jour au dernier du mois cible si nécessaire.
+        const cutoff = new Date(
+            Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 3, 1),
         );
-    const date = datedLine?.match(datePattern)?.[0];
-
-    return date && parseDate(date);
-}
-
-function normalizeCertificateText(text: string): string {
-    return (
-        ' ' +
-        withoutAccents(text)
-            .replace(/[^\p{L}\p{N}]+/gu, ' ')
-            .trim() +
-        ' '
-    );
-}
-
-function certificateNameMatches(
-    certificateText: string,
-    account: string,
-    identity: string,
-): boolean {
-    const [accountName, identityName] = [account, identity].map((name) =>
-        withoutAccents(name).replace(/[^\p{L}]/gu, ''),
-    );
-    return (
-        Boolean(accountName && identityName) &&
-        withinTwoEdits(accountName, identityName) &&
-        [account, identity].some((name) =>
-            certificateText.includes(normalizeCertificateText(name)),
-        )
-    );
-}
-
-function withinTwoEdits(left: string, right: string): boolean {
-    // Calcule la distance de Levenshtein en comptant les insertions, suppressions et substitutions.
-    if (Math.abs(left.length - right.length) > 2) return false;
-    let previous = Array.from(
-        { length: right.length + 1 },
-        (_, index) => index,
-    );
-    for (let row = 1; row <= left.length; row++) {
-        const current = [row];
-        for (let column = 1; column <= right.length; column++) {
-            current[column] = Math.min(
-                previous[column] + 1,
-                current[column - 1] + 1,
-                previous[column - 1] +
-                    Number(left[row - 1] !== right[column - 1]),
-            );
-        }
-        previous = current;
+        const lastDay = new Date(
+            Date.UTC(cutoff.getUTCFullYear(), cutoff.getUTCMonth() + 1, 0),
+        ).getUTCDate();
+        cutoff.setUTCDate(Math.min(now.getUTCDate(), lastDay));
+        return this.isoDate(cutoff);
     }
-    return previous[right.length] <= 2;
+
+    private isIdentityTextMatch(
+        expected?: string | null,
+        actual?: string | null,
+    ): boolean {
+        const normalizedExpected = this.normalizeIdentityText(expected);
+        const normalizedActual = this.normalizeIdentityText(actual);
+
+        if (!normalizedExpected || !normalizedActual) return false;
+
+        return (
+            this.levenshteinDistance(normalizedExpected, normalizedActual) <= 1
+        );
+    }
+
+    private levenshteinDistance(left: string, right: string): number {
+        const previousRow = Array.from(
+            { length: right.length + 1 },
+            (_, index) => index,
+        );
+
+        for (let leftIndex = 1; leftIndex <= left.length; leftIndex++) {
+            let previousDiagonal = previousRow[0];
+            previousRow[0] = leftIndex;
+
+            for (let rightIndex = 1; rightIndex <= right.length; rightIndex++) {
+                const current = previousRow[rightIndex];
+                const substitutionCost =
+                    left[leftIndex - 1] === right[rightIndex - 1] ? 0 : 1;
+
+                previousRow[rightIndex] = Math.min(
+                    previousRow[rightIndex] + 1,
+                    previousRow[rightIndex - 1] + 1,
+                    previousDiagonal + substitutionCost,
+                );
+                previousDiagonal = current;
+            }
+        }
+
+        return previousRow[right.length];
+    }
+
+    private mrzDate(value?: string | null): string | undefined {
+        const date = value?.trim();
+        if (!date) return undefined;
+        if (/^\d{6}$/.test(date)) return date;
+        return this.parseDate(date)?.slice(2).replaceAll('-', '');
+    }
+
+    private parseDate(value: string): string | undefined {
+        const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+        const french = /^(\d{2})([/-])(\d{2})\2(\d{4})$/.exec(value);
+        const date =
+            iso?.[0] ?? (french && [french[4], french[3], french[1]].join('-'));
+        if (!date) return undefined;
+        const parsed = new Date(date + 'T00:00:00Z');
+        return Number.isFinite(parsed.getTime()) &&
+            this.isoDate(parsed) === date
+            ? date
+            : undefined;
+    }
+
+    private readCertificateDate(value?: string | null): string | undefined {
+        if (!value) return undefined;
+        const writtenDate = /^(\d{1,2})\s+([a-z]+)\s+(\d{4})$/.exec(
+            this.withoutAccents(value),
+        );
+        if (!writtenDate) return this.parseDate(value);
+
+        const [, day, month, year] = writtenDate;
+        const monthNumber = frenchMonths.indexOf(month) + 1;
+        return this.parseDate(
+            `${year}-${String(monthNumber).padStart(2, '0')}-${day.padStart(2, '0')}`,
+        );
+    }
+
+    private certificateNameMatches(
+        certificate: string | null | undefined,
+        account: string,
+        identity: string,
+    ): boolean {
+        const [accountName, identityName, certificateName] = [
+            account,
+            identity,
+            certificate ?? '',
+        ].map((name) =>
+            this.withoutAccents(name).replace(/[^\p{L}]/gu, ''),
+        );
+        return (
+            Boolean(accountName && identityName && certificateName) &&
+            this.levenshteinDistance(accountName, identityName) <= 2 &&
+            (certificateName === accountName ||
+                certificateName === identityName)
+        );
+    }
+
+    // normalizations :
+    private withoutAccents(value: string): string {
+        return value.toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '');
+    }
+
+    private normalizeIdentityText(value?: string | null): string {
+        return this.withoutAccents(value ?? '').replace(/[\s<-]/g, '');
+    }
 }

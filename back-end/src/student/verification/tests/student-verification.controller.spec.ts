@@ -24,6 +24,7 @@ describe('StudentController verification (HTTP)', () => {
     const path = '/students/verify/identity';
     const identityName = 'LeJobEtudiant_SPECIMEN_MRZ_TD1.png';
     const certificateName = 'Certificat_scolarite_LeJobEtudiant_SPECIMEN.pdf';
+    const currentYear = new Date().getUTCFullYear();
     const liveOcrUrl = process.env.VERIFICATION_TEST_OCR_API_URL;
     const storedFiles = new Map<string, Buffer>();
     let app: INestApplication;
@@ -227,7 +228,7 @@ describe('StudentController verification (HTTP)', () => {
         lastName = 'ZAOUCH',
         date = new Date().toISOString().slice(0, 10),
         firstImage?: Response,
-        certificateTitle = 'CERTIFICAT DE SCOLARITE',
+        certificateFields: Record<string, unknown> = {},
     ) {
         // Valid TD3 checksums keep the real MRZ parser in the test.
         const checkDigit = (value: string) =>
@@ -238,8 +239,7 @@ describe('StudentController verification (HTTP)', () => {
                         [7, 3, 1][index % 3],
                 0,
             ) % 10;
-        const expiry =
-            String(new Date().getUTCFullYear() + 2).slice(-2) + '1231';
+        const expiry = String(currentYear + 2).slice(-2) + '1231';
         const row =
             'L898902C36FRA7408122F' +
             expiry +
@@ -269,12 +269,13 @@ describe('StudentController verification (HTTP)', () => {
             )
             .mockResolvedValueOnce(
                 Response.json({
-                    text: [
-                        certificateTitle,
-                        'Établissement : LeJobEtudiant',
-                        'Nous attestons que Baháe Eddine ' + lastName + ' est inscrit.',
-                        'Date du certificat : ' + date,
-                    ].join('\n'),
+                    first_name: 'Baháe Eddine',
+                    last_name: lastName,
+                    university: 'Université de Lille',
+                    academic_year: `${currentYear}-${currentYear + 1}`,
+                    document_date: date,
+                    study_level: 'L2',
+                    ...certificateFields,
                 }),
             );
     }
@@ -319,8 +320,8 @@ describe('StudentController verification (HTTP)', () => {
             const [url, options] = recognize.mock.calls[index];
             expect(url).toBe(
                 index === 0
-                    ? 'http://ocr-api:8001/ocr/identity-card/viz'
-                    : 'http://ocr-api:8001/ocr',
+                    ? 'http://ocr-api:8001/ocr/identity-card'
+                    : 'http://ocr-api:8001/school-enrollment-certificate',
             );
             expect(options?.method).toBe('POST');
             const file = (options?.body as FormData).get('file') as File;
@@ -342,13 +343,26 @@ describe('StudentController verification (HTTP)', () => {
         await expectStoredDecision(body.verificationId, 'MANUAL_REVIEW', false);
     });
 
-    it('requires the school certificate wording even when the names match', async () => {
-        mockRecognition(undefined, undefined, undefined, 'Attestation');
+    it.each([
+        ['a missing first name', { first_name: null }],
+        ['a partial last name', { last_name: 'Zaouch Martin' }],
+        ['a missing institution', { university: null }],
+        ['a blank study level', { study_level: ' ' }],
+        ['a missing academic year', { academic_year: null }],
+        [
+            'a nonconsecutive academic year',
+            { academic_year: `${currentYear}-${currentYear + 2}` },
+        ],
+        [
+            'an academic year inconsistent with the issue date',
+            { academic_year: '2000-2001' },
+        ],
+    ] as const)('retains the certificate with %s', async (_label, fields) => {
+        mockRecognition(undefined, undefined, undefined, fields);
         const { body } = await submitSpecimens().expect(HttpStatus.CREATED);
 
         expect(await processSubmittedJob(body.verificationId)).toMatchObject({
             status: 'MANUAL_REVIEW',
-            message: 'Mention « certificat de scolarité » manquante',
         });
         await expectStoredDecision(body.verificationId, 'MANUAL_REVIEW', false);
     });
@@ -394,13 +408,23 @@ describe('StudentController verification (HTTP)', () => {
     it.each([
         ['31/02/2026', 'MANUAL_REVIEW'],
         ['31-12-9999', 'MANUAL_REVIEW'],
+        ['01-01-2000', 'REJECTED'],
+        [
+            new Intl.DateTimeFormat('fr-FR', {
+                day: 'numeric',
+                month: 'long',
+                year: 'numeric',
+                timeZone: 'UTC',
+            }).format(new Date()),
+            'VERIFIED',
+        ],
         [
             new Date()
                 .toISOString()
                 .slice(0, 10)
                 .split('-')
                 .reverse()
-                .join('/'),
+                .join('-'),
             'VERIFIED',
         ],
     ])('checks the certificate date %s', async (date, status) => {
@@ -412,7 +436,7 @@ describe('StudentController verification (HTTP)', () => {
         await expectStoredDecision(
             body.verificationId,
             status,
-            status === 'VERIFIED',
+            status !== 'MANUAL_REVIEW',
         );
     });
 
@@ -463,14 +487,22 @@ describe('StudentController verification (HTTP)', () => {
                 }),
                 certificateName,
             );
-            const response = await fetch(new URL('/ocr', liveOcrUrl), {
-                method: 'POST',
-                body: form,
-                signal: AbortSignal.timeout(120_000),
-            });
-            expect(response.ok).toBe(true);
-            expect((await response.json()).text).toMatch(
-                /certificat de scolarit/i,
+            const response = await fetch(
+                new URL('/school-enrollment-certificate', liveOcrUrl),
+                {
+                    method: 'POST',
+                    body: form,
+                    signal: AbortSignal.timeout(120_000),
+                },
+            );
+            expect(response.status).toBe(200);
+            expect(await response.json()).toEqual(
+                expect.objectContaining({
+                    first_name: expect.any(String),
+                    last_name: expect.any(String),
+                    university: expect.any(String),
+                    academic_year: expect.any(String),
+                }),
             );
         },
         125_000,
