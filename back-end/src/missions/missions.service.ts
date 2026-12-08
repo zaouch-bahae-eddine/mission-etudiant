@@ -38,9 +38,9 @@ export class MissionsService {
     return this.missionModel.create(mission);
   }
 
-  async update(id: number, mission: Partial<Mission>): Promise<Mission | null> {
+  async update(id: number, mission: Partial<Mission>, authorId?: number): Promise<Mission | null> {
     const [affectedRows] = await this.missionModel.update(mission, {
-      where: { id },
+      where: authorId === undefined ? { id } : { id, authorId },
     });
     if (affectedRows === 0) {
       return null;
@@ -48,9 +48,9 @@ export class MissionsService {
     return this.findOne(id);
   }
 
-  async delete(id: number): Promise<boolean> {
+  async delete(id: number, authorId?: number): Promise<boolean> {
     const deletedRows = await this.missionModel.destroy({
-      where: { id },
+      where: authorId === undefined ? { id } : { id, authorId },
     });
     return deletedRows > 0;
   }

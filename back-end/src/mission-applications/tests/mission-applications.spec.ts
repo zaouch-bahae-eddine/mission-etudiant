@@ -45,6 +45,7 @@ describe('Mission applications (HTTP and PostgreSQL)', () => {
         const http = request(app.getHttpServer());
 
         await http.post(path).expect(401);
+        await http.post(path).set('Authorization', owner.authorization).expect(403);
         await http
             .post('/mission/invalid/applications')
             .set('Authorization', student.authorization)
@@ -81,13 +82,20 @@ describe('Mission applications (HTTP and PostgreSQL)', () => {
             .expect(200)
             .expect(({ body }) => expect(body).toHaveLength(1));
 
+        const feed = await http.get('/mission/feed')
+            .set('Authorization', student.authorization).expect(200);
+        expect(feed.body.missions).toEqual(expect.arrayContaining([
+            expect.objectContaining({ id: mission.id, ownMission: false, applicationStatus: 'PENDING' }),
+            expect.objectContaining({ id: studentMission.id, ownMission: true, applicationStatus: null }),
+        ]));
+
         const ownPath = '/mission-applications/me';
         await http
             .get(ownPath)
             .set('Authorization', student.authorization)
             .expect(200)
             .expect(({ body }) =>
-                expect(body).toMatchObject([{ id: application.id }]),
+                expect(body).toMatchObject([{ id: application.id, missionTitle: mission.title }]),
             );
         await http
             .get(ownPath)
@@ -128,6 +136,14 @@ describe('Mission applications (HTTP and PostgreSQL)', () => {
             .set('Authorization', owner.authorization)
             .send({ status: 'WITHDRAWN' })
             .expect(400);
+        await http.patch(decisionPath)
+            .set('Authorization', owner.authorization).send({ status: 'REJECTED' })
+            .expect(200).expect(({ body }) => expect(body.status).toBe('REJECTED'));
+        await http.patch(decisionPath)
+            .set('Authorization', student.authorization).send({ status: 'PENDING' }).expect(404);
+        await http.patch(decisionPath)
+            .set('Authorization', owner.authorization).send({ status: 'PENDING' })
+            .expect(200).expect(({ body }) => expect(body.status).toBe('PENDING'));
         await http
             .patch(decisionPath)
             .set('Authorization', owner.authorization)

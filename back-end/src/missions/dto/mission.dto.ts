@@ -16,7 +16,19 @@ export const missionSchema = z
     })
     .strict();
 
-export const missionUpdateSchema = missionSchema
+export const missionCreationSchema = missionSchema.extend({
+    title: z.string().trim().min(1).max(255),
+    description: z.string().trim().min(1),
+    datetime: z.iso.datetime({ offset: true }).transform((value) => new Date(value)),
+    price: z.string().regex(/^\d{1,8}(?:\.\d{1,2})?$/),
+    location: z.string().trim().min(1).max(255),
+    authorId: missionSchema.shape.authorId.optional(),
+});
+
+export type MissionCreationDto = z.infer<typeof missionCreationSchema>;
+
+
+export const missionUpdateSchema = missionCreationSchema
     .omit({ authorId: true })
     .partial()
     .strict()

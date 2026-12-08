@@ -1,5 +1,6 @@
 import {
     ConflictException,
+    ForbiddenException,
     Injectable,
     NotFoundException,
 } from '@nestjs/common';
@@ -8,13 +9,18 @@ import { type Transaction, UniqueConstraintError } from 'sequelize';
 import { Sequelize } from 'sequelize-typescript';
 import { CacheService } from '../cache/cache.service.js';
 import { Mission } from '../missions/mission.model.js';
+import { StudentProfile } from '../student/profile/student-profile.model.js';
+import { User } from '../users/user.model.js';
+import { UsersService } from '../users/users.service.js';
 import {
     MissionApplication,
     MissionApplicationStatus,
 } from './mission-application.model.js';
 
 export type ApplicationDecision =
-    MissionApplicationStatus.ACCEPTED | MissionApplicationStatus.REJECTED;
+    MissionApplicationStatus.PENDING
+    | MissionApplicationStatus.ACCEPTED
+    | MissionApplicationStatus.REJECTED;
 
 type ApplicationListItem = Pick<
     MissionApplication,
@@ -48,6 +54,11 @@ export class MissionApplicationsRepository {
         private readonly applications: typeof MissionApplication,
         @InjectModel(Mission)
         private readonly missions: typeof Mission,
+        @InjectModel(User)
+        private readonly users: typeof User,
+        private readonly usersService: UsersService,
+        @InjectModel(StudentProfile)
+        private readonly profiles: typeof StudentProfile,
         @InjectConnection()
         private readonly sequelize: Sequelize,
         private readonly cache: CacheService,
@@ -59,7 +70,10 @@ export class MissionApplicationsRepository {
         try {
             const application = await this.sequelize.transaction(
                 async (transaction) => {
-                    await this.findMission(missionId, undefined, transaction);
+                    const mission = await this.findMission(missionId, undefined, transaction);
+                    if (mission.authorId === userId) {
+                        throw new ForbiddenException('Cannot apply to your own mission');
+                    }
                     return this.applications.create(
                         { missionId, userId },
                         { transaction },
@@ -88,6 +102,62 @@ export class MissionApplicationsRepository {
             });
             return rows.map(toListItem);
         });
+    }
+
+    async findMineWithMissionTitle(userId: number) {
+        const applications = await this.findByUser(userId);
+        if (!applications.length) return [];
+
+        const missions = await this.missions.findAll({
+            attributes: ['id', 'title'],
+            where: { id: applications.map(({ missionId }) => missionId) },
+            paranoid: false,
+        });
+        const titles = new Map(missions.map(({ id, title }) => [String(id), title]));
+        return applications.map((application) => ({
+            ...application,
+            missionTitle: titles.get(String(application.missionId)) ?? null,
+        }));
+    }
+
+    async findStatusesByMissionIds(userId: number, missionIds: number[]) {
+        if (!missionIds.length) return new Map<string, MissionApplicationStatus>();
+
+        const rows = await this.applications.findAll({
+            attributes: ['missionId', 'status'],
+            where: { userId, missionId: missionIds },
+        });
+        return new Map(rows.map(({ missionId, status }) => [String(missionId), status]));
+    }
+
+
+    async findCandidates(missionId: number, authorId: number) {
+        const applications = await this.findByMission(missionId, authorId);
+        if (!applications.length) return [];
+
+        const userIds = applications.map(({ userId }) => userId);
+        const [users, profiles] = await Promise.all([
+            this.users.findAll({
+                attributes: ['id', 'firstName', 'lastName', 'avatarKey'],
+                where: { id: userIds },
+            }),
+            this.profiles.findAll({
+                attributes: ['userId'],
+                where: { userId: userIds },
+            }),
+        ]);
+        const publicProfiles = new Set(profiles.map(({ userId }) => String(userId)));
+        const identities = new Map(await Promise.all(users.map(async (user) => {
+            const avatarUrl = await this.usersService.getAvatarUrl(user.avatarKey).catch(() => null);
+            const name = [user.firstName, user.lastName].filter(Boolean).join(' ');
+            return [String(user.id), { name, avatarUrl }] as const;
+        })));
+        return applications.map((application) => ({
+            ...application,
+            candidateName: identities.get(String(application.userId))?.name || null,
+            candidateAvatarUrl: identities.get(String(application.userId))?.avatarUrl ?? null,
+            hasPublicProfile: publicProfiles.has(String(application.userId)),
+        }));
     }
 
     async findByMission(
@@ -148,10 +218,12 @@ export class MissionApplicationsRepository {
                 if (!application) {
                     throw new NotFoundException('Application not found');
                 }
-                if (application.status !== MissionApplicationStatus.PENDING) {
-                    throw new ConflictException(
-                        'Application is no longer pending',
-                    );
+                const canChange = status === MissionApplicationStatus.PENDING
+                    ? application.status === MissionApplicationStatus.ACCEPTED
+                      || application.status === MissionApplicationStatus.REJECTED
+                    : application.status === MissionApplicationStatus.PENDING;
+                if (!canChange) {
+                    throw new ConflictException('Application status cannot be changed');
                 }
                 return application.update({ status }, { transaction });
             },
@@ -167,7 +239,7 @@ export class MissionApplicationsRepository {
         id: number,
         authorId?: number,
         transaction?: Transaction,
-    ): Promise<void> {
+    ): Promise<Mission> {
         // Lock the mission for writes so they cannot race with a soft delete.
         const mission = await this.missions.findOne({
             where: { id, ...(authorId === undefined ? {} : { authorId }) },
@@ -177,5 +249,6 @@ export class MissionApplicationsRepository {
         if (!mission) {
             throw new NotFoundException('Mission not found');
         }
+        return mission;
     }
 }
