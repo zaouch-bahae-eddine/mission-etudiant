@@ -321,7 +321,7 @@ describe('StudentController verification (HTTP)', () => {
             expect(url).toBe(
                 index === 0
                     ? 'http://ocr-api:8001/ocr/identity-card'
-                    : 'http://ocr-api:8001/school-enrollment-certificate',
+                    : 'http://ocr-api:8001/ocr/school-enrollment-certificate',
             );
             expect(options?.method).toBe('POST');
             const file = (options?.body as FormData).get('file') as File;
@@ -488,7 +488,7 @@ describe('StudentController verification (HTTP)', () => {
                 certificateName,
             );
             const response = await fetch(
-                new URL('/school-enrollment-certificate', liveOcrUrl),
+                new URL('/ocr/school-enrollment-certificate', liveOcrUrl),
                 {
                     method: 'POST',
                     body: form,
