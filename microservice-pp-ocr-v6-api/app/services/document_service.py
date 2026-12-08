@@ -1,10 +1,20 @@
 import re
 import unicodedata
 
+from app.extractors.school_enrollment_certificate_extractor import (
+    labeled_student_names,
+    name_tokens,
+    normalize_study_level,
+)
+
 from app.services.llm_service import LLMService
 from app.services.ocr_service import OCRService
 from app.schemas.identity_document import IdentityDocument
 from app.prompts.identity import IDENTITY_SYSTEM_PROMPT
+from app.prompts.school_enrollment_certificate import (
+    SCHOOL_ENROLLMENT_CERTIFICATE_SYSTEM_PROMPT,
+)
+from app.schemas.school_enrollment_certificate import SchoolEnrollmentCertificate
 
 
 MRZ_CHARACTERS = re.compile(r"[A-Z0-9<]+")
@@ -47,6 +57,33 @@ class DocumentService:
     ):
         self.ocr_service = ocr_service
         self.llm_service = llm_service
+
+    def extract_school_enrollment_certificate(
+        self, file_path: str
+    ) -> SchoolEnrollmentCertificate:
+        ocr_text = self.ocr_service.extract_text(file_path).strip()
+        if not ocr_text:
+            return SchoolEnrollmentCertificate.model_validate(
+                dict.fromkeys(SchoolEnrollmentCertificate.model_fields)
+            )
+
+        result = self.llm_service.generate(
+            system=SCHOOL_ENROLLMENT_CERTIFICATE_SYSTEM_PROMPT,
+            prompt=ocr_text,
+            schema=SchoolEnrollmentCertificate.model_json_schema(),
+        )
+        certificate = SchoolEnrollmentCertificate.model_validate(result)
+        names = labeled_student_names(ocr_text)
+        for field, candidates in names.items():
+            if len(candidates) == 1:
+                setattr(certificate, field, next(iter(candidates)))
+
+        surname = name_tokens(certificate.last_name)
+        if not names["last_name"] and surname and surname <= name_tokens(certificate.first_name):
+            certificate.last_name = None
+
+        certificate.study_level = normalize_study_level(certificate.study_level)
+        return certificate
 
     def extract_identity(
         self,
