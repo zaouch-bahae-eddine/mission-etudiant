@@ -23,7 +23,7 @@ export type PublicStudent = StudentPreview & {
   availability: AvailabilitySlot[];
 };
 
-export type StudentDirectory = { students: StudentPreview[]; hasNextPage: boolean };
+export type StudentDirectory = { students: StudentPreview[]; totalRecords: number; pageSize: number };
 
 export async function fetchPublicStudents<T>(suffix: string, signal: AbortSignal): Promise<T | null> {
   const response = await fetch(`${import.meta.env.BASE_URL}api/students/public${suffix}`, { signal });

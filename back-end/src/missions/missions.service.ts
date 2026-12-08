@@ -21,6 +21,15 @@ export class MissionsService {
     });
   }
 
+  findPage(page: number, pageSize: number, authorId?: number): Promise<{ rows: Mission[]; count: number }> {
+    return this.missionModel.findAndCountAll({
+      where: authorId === undefined ? undefined : { authorId },
+      order: [['id', 'DESC']],
+      limit: pageSize,
+      offset: (page - 1) * pageSize,
+    });
+  }
+
   async findOne(id: number): Promise<Mission | null> {
     return this.missionModel.findByPk(id);
   }

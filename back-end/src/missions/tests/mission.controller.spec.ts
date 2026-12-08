@@ -5,6 +5,7 @@ import { AppModule } from '../../app.module.js';
 import { getTestingModule } from '../../test/setup.js';
 import { MissionSpecHelper } from './mission-spec-helper.js';
 import { UserSpecHelper } from '../../users/tests/user-spec-helper.js';
+import { UsersService } from '../../users/users.service.js';
 
 describe('MissionController (integration)', () => {
     let module: TestingModule;
@@ -37,6 +38,27 @@ describe('MissionController (integration)', () => {
 
         expect(missions).toHaveLength(1);
         expect(missions[0]).toBeInstanceOf(Mission);
+    });
+
+    it('lists only missions created by the connected account', async () => {
+        const owner = await userHelper.createUserSpec();
+        const other = await userHelper.createUserSpec();
+        const mine = await missionHelper.createMissionSpec({ authorId: owner.id });
+        const theirs = await missionHelper.createMissionSpec({ authorId: other.id });
+        const users = getTestingModule().get(UsersService);
+        try {
+            const result = await controller.getMine(owner, 1);
+            expect(result.missions.map(({ id }) => id)).toEqual([mine.id]);
+            expect(result.hasNextPage).toBe(false);
+            expect((await controller.getMine(owner, 2)).missions).toEqual([]);
+            const feed = await controller.getFeed(1);
+            expect(feed.missions.map(({ id }) => id)).toEqual(expect.arrayContaining([mine.id, theirs.id]));
+        } finally {
+            await mine.destroy({ force: true });
+            await theirs.destroy({ force: true });
+            await users.delete(owner.id);
+            await users.delete(other.id);
+        }
     });
 
     it.concurrent('should create a new mission in PostgreSQL', async () => {

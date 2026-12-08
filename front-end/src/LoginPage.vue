@@ -15,9 +15,9 @@ const route = useRoute();
 const router = useRouter();
 const verificationDestination = computed(() => {
   const redirect = route.query.redirect;
-  return redirect === Routes.STUDENT_VERIFICATION.name
-    || redirect === Routes.PROFILE.name
-    || redirect === Routes.AVAILABILITY.name ? redirect : null;
+  const allowed = [Routes.STUDENT_VERIFICATION, Routes.PROFILE, Routes.AVAILABILITY, Routes.MISSIONS,
+    Routes.MY_MISSIONS, Routes.APPLICATIONS, Routes.MESSAGES];
+  return typeof redirect === "string" && allowed.some(({ name }) => name === redirect) ? redirect : null;
 });
 const email = ref("");
 const password = ref("");
