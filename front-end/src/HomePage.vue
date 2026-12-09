@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { RouterLink } from "vue-router";
 import heroImage from "./assets/mission-etudiant-hero.webp";
+import SiteBrand from "./components/SiteBrand.vue";
 import { useSessionStore } from "./stores/session";
 
 const sessionStore = useSessionStore();
@@ -36,8 +37,7 @@ const examples = [
     <header class="site-header">
       <nav class="shell header-layout" aria-label="Navigation principale">
         <a class="brand" href="#accueil">
-          <span class="brand-mark" aria-hidden="true">M</span>
-          <span>Mission Étudiant</span>
+          <SiteBrand />
         </a>
         <div class="section-links">
           <a href="#missions">Les missions</a>
@@ -122,8 +122,7 @@ const examples = [
 
     <footer class="shell site-footer">
       <a class="brand" href="#accueil">
-        <span class="brand-mark" aria-hidden="true">M</span>
-        <span>Mission Étudiant</span>
+        <SiteBrand />
       </a>
       <a href="#missions">Les missions</a>
     </footer>
@@ -166,17 +165,6 @@ const examples = [
   gap: 0.65rem;
   font-weight: 850;
   letter-spacing: -0.035em;
-}
-
-.brand-mark {
-  display: grid;
-  place-items: center;
-  width: 2rem;
-  height: 2rem;
-  border-radius: 0.65rem;
-  background: var(--purple);
-  color: white;
-  font-weight: 850;
 }
 
 .section-links,

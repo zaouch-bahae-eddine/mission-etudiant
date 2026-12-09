@@ -2,6 +2,7 @@ import {
     Body,
     Controller,
     Get,
+    Header,
     Inject,
     Param,
     Patch,
@@ -29,6 +30,7 @@ const applicationIdSchema = z
     .refine((id) => id.length < 19 || id <= '9223372036854775807');
 const decisionSchema = z.strictObject({
     status: z.enum([
+        MissionApplicationStatus.PENDING,
         MissionApplicationStatus.ACCEPTED,
         MissionApplicationStatus.REJECTED,
     ]),
@@ -51,16 +53,18 @@ export class MissionApplicationsController {
     }
 
     @Get('mission-applications/me')
+    @Header('Cache-Control', 'private, no-store')
     findMine(@CurrentUser() user: User) {
-        return this.applications.findByUser(user.id);
+        return this.applications.findMineWithMissionTitle(user.id);
     }
 
     @Get('mission/:missionId/applications')
+    @Header('Cache-Control', 'private, no-store')
     findByMission(
         @Param('missionId', { schema: missionIdSchema }) missionId: number,
         @CurrentUser() user: User,
     ) {
-        return this.applications.findByMission(missionId, user.id);
+        return this.applications.findCandidates(missionId, user.id);
     }
 
     @Patch('mission/:missionId/applications/:id')

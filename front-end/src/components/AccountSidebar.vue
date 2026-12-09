@@ -4,6 +4,7 @@ import { RouterLink } from "vue-router";
 import { Routes } from "../router";
 import { useAccountStore } from "../stores/account";
 import PublicStudentAvatar from "./PublicStudentAvatar.vue";
+import SiteBrand from "./SiteBrand.vue";
 import VerifiedProfileBadge from "./VerifiedProfileBadge.vue";
 
 const emit = defineEmits<{ navigate: []; signOut: [] }>();
@@ -20,7 +21,7 @@ const links = [
 <template>
   <div class="flex min-h-full min-w-0 flex-col gap-6 bg-white px-5 py-5 text-slate-950">
     <RouterLink class="w-fit rounded-md text-sm font-bold text-violet-900 hover:underline" :to="{ name: Routes.HOME.name }" @click="emit('navigate')">
-      Mission Étudiant
+      <SiteBrand />
     </RouterLink>
 
     <div class="grid min-w-0 gap-2 rounded-2xl bg-violet-50 p-4">

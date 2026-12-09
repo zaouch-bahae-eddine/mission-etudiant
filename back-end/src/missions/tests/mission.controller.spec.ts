@@ -1,14 +1,16 @@
-import { Test, TestingModule } from '@nestjs/testing';
+import { type INestApplication } from '@nestjs/common';
+
+import { JwtService } from '@nestjs/jwt';
+import request from 'supertest';
 import { MissionController } from '../mission.controller.js';
 import { Mission } from '../mission.model.js';
-import { AppModule } from '../../app.module.js';
 import { getTestingModule } from '../../test/setup.js';
 import { MissionSpecHelper } from './mission-spec-helper.js';
 import { UserSpecHelper } from '../../users/tests/user-spec-helper.js';
 import { UsersService } from '../../users/users.service.js';
 
 describe('MissionController (integration)', () => {
-    let module: TestingModule;
+    let httpApp: INestApplication | undefined;
     let controller: MissionController;
     let missionHelper: MissionSpecHelper;
     let userHelper: UserSpecHelper;
@@ -18,6 +20,10 @@ describe('MissionController (integration)', () => {
             getTestingModule().get<MissionController>(MissionController);
         missionHelper = new MissionSpecHelper();
         userHelper = new UserSpecHelper();
+    });
+
+    afterAll(async () => {
+        await httpApp?.close();
     });
 
     it.concurrent('should be defined', () => {
@@ -51,7 +57,7 @@ describe('MissionController (integration)', () => {
             expect(result.missions.map(({ id }) => id)).toEqual([mine.id]);
             expect(result.hasNextPage).toBe(false);
             expect((await controller.getMine(owner, 2)).missions).toEqual([]);
-            const feed = await controller.getFeed(1);
+            const feed = await controller.getFeed(1, owner);
             expect(feed.missions.map(({ id }) => id)).toEqual(expect.arrayContaining([mine.id, theirs.id]));
         } finally {
             await mine.destroy({ force: true });
@@ -60,6 +66,58 @@ describe('MissionController (integration)', () => {
             await users.delete(other.id);
         }
     });
+
+    it('creates a mission from JSON and lists it only for its owner', async () => {
+        const module = getTestingModule();
+        const owner = await userHelper.createUserSpec();
+        const other = await userHelper.createUserSpec();
+        const jwt = module.get(JwtService);
+        const headers = (id: number) => ({
+            Authorization: 'Bearer ' + jwt.sign({ sub: id, type: 'access' }),
+        });
+        const app = module.createNestApplication();
+        httpApp = app;
+        await app.init();
+        const http = request(app.getHttpServer());
+        const input = {
+            title: 'Mission créée depuis le formulaire',
+            description: 'Aide aux devoirs',
+            location: 'Lyon',
+            datetime: '2027-01-15T10:00:00.000Z',
+            price: '25.50',
+        };
+        let missionId: number | undefined;
+        try {
+            await http.post('/mission').send(input).expect(401);
+            await http.post('/mission').set(headers(owner.id))
+                .send({ ...input, authorId: other.id }).expect(403);
+            await http.post('/mission').set(headers(owner.id))
+                .send({ ...input, datetime: 'invalid' }).expect(400);
+            const { body } = await http.post('/mission').set(headers(owner.id)).send(input).expect(201);
+            missionId = body.id;
+            expect(body).toMatchObject({ ...input, authorId: owner.id });
+
+            const mine = await http.get('/mission/me').set(headers(owner.id)).expect(200);
+            expect(mine.body.missions).toHaveLength(1);
+            expect(mine.body.missions[0]).toMatchObject({ id: missionId, title: input.title });
+            const theirs = await http.get('/mission/me').set(headers(other.id)).expect(200);
+            expect(theirs.body.missions).toEqual([]);
+            const path = '/mission/' + missionId;
+            await http.put(path).set(headers(other.id)).send({ title: 'Intrusion' }).expect(404);
+            await http.delete(path).set(headers(other.id)).expect(404);
+            await http.put(path).set(headers(owner.id)).send({ title: 'Mission modifiée', datetime: input.datetime })
+                .expect(200).expect(({ body }) => expect(body.title).toBe('Mission modifiée'));
+            await http.delete(path).set(headers(owner.id)).expect(200, 'true');
+            const remaining = await http.get('/mission/me').set(headers(owner.id)).expect(200);
+            expect(remaining.body.missions).toEqual([]);
+        } finally {
+            if (missionId !== undefined) await Mission.destroy({ where: { id: missionId }, force: true });
+            const users = module.get(UsersService);
+            await users.delete(owner.id);
+            await users.delete(other.id);
+        }
+    });
+
 
     it.concurrent('should create a new mission in PostgreSQL', async () => {
         const user = await userHelper.createUserSpec();
@@ -70,7 +128,7 @@ describe('MissionController (integration)', () => {
             price: '100.00',
             location: 'Integration Test Location',
             authorId: user.id,
-        });
+        }, user);
 
         expect(newMission).toBeDefined();
         expect(newMission.title).toEqual('Integration Test Mission');
@@ -85,7 +143,7 @@ describe('MissionController (integration)', () => {
             price: '100.00',
             location: 'Integration Test Location',
             authorId: user.id,
-        });
+        }, user);
 
         const updatedMission = await controller.updateMission(newMission.id, {
             title: 'Updated Integration Test Mission',
@@ -93,7 +151,7 @@ describe('MissionController (integration)', () => {
             datetime: new Date(),
             price: '150.00',
             location: 'Updated Integration Test Location',
-        });
+        }, user);
 
         expect(updatedMission).toBeDefined();
         expect(updatedMission?.title).toEqual(
@@ -110,9 +168,9 @@ describe('MissionController (integration)', () => {
             price: '100.00',
             location: 'Integration Test Location',
             authorId: user.id,
-        });
+        }, user);
 
-        const deleted = await controller.deleteMission(newMission.id);
+        const deleted = await controller.deleteMission(newMission.id, user);
         expect(deleted).toBe(true);
 
         const foundMission = await controller.getAllMission({
