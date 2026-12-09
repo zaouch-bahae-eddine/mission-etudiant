@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { PhCalendarDots } from "@phosphor-icons/vue";
 import { computed } from "vue";
 import { RouterLink } from "vue-router";
 import Badge from "primevue/badge";
@@ -47,7 +48,9 @@ const days = computed(() => weekdays.map((name, index) => ({
           :pt="{ root: { to: { name: Routes.AVAILABILITY.name } } }"
           :label="slots?.length === 0 ? 'Ajouter mes disponibilités' : 'Modifier mes disponibilités'"
           outlined
-        />
+        >
+          <template #icon><PhCalendarDots class="size-4 shrink-0" aria-hidden="true" /></template>
+        </Button>
       </div>
     </template>
   </Card>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { RouterLink } from "vue-router";
+import { PhArrowRight, PhBookOpen, PhBriefcase, PhHandHeart, PhShoppingBag, PhSignIn, PhTicket, PhUserCircle, PhUsersThree } from "@phosphor-icons/vue";
 import heroImage from "./assets/mission-etudiant-hero.webp";
 import SiteBrand from "./components/SiteBrand.vue";
 import { useSessionStore } from "./stores/session";
@@ -11,7 +12,7 @@ const examples = [
     title: "Accueil du public",
     description:
       "Accueillir les visiteurs et les orienter pendant un événement.",
-    icon: "🎟️",
+    icon: PhTicket,
     color: "lavender",
   },
   {
@@ -19,14 +20,14 @@ const examples = [
     title: "Renfort en boutique",
     description:
       "Renseigner les clients et épauler l’équipe pendant les périodes chargées.",
-    icon: "🛍️",
+    icon: PhShoppingBag,
     color: "peach",
   },
   {
     category: "Soutien scolaire",
     title: "Aide aux devoirs",
     description: "Aider un élève à réviser et à trouver sa méthode de travail.",
-    icon: "📚",
+    icon: PhBookOpen,
     color: "green",
   },
 ];
@@ -40,14 +41,15 @@ const examples = [
           <SiteBrand />
         </a>
         <div class="section-links">
-          <a href="#missions">Les missions</a>
-          <a href="#particulier">Pour les particuliers</a>
-          <RouterLink :to="{ name: 'students' }">Profils étudiants</RouterLink>
+          <a href="#missions" class="inline-flex items-center gap-2"><PhBriefcase aria-hidden="true" /> Les missions</a>
+          <a href="#particulier" class="inline-flex items-center gap-2"><PhHandHeart aria-hidden="true" /> Pour les particuliers</a>
+          <RouterLink :to="{ name: 'students' }" class="inline-flex items-center gap-2"><PhUsersThree aria-hidden="true" /> Profils étudiants</RouterLink>
         </div>
         <RouterLink
           class="action account-action"
           :to="{ name: sessionStore.session ? 'profile' : 'login' }"
         >
+          <component :is="sessionStore.session ? PhUserCircle : PhSignIn" class="size-5 shrink-0" aria-hidden="true" />
           {{ sessionStore.session ? "Mon profil" : "Se connecter" }}
         </RouterLink>
       </nav>
@@ -64,10 +66,10 @@ const examples = [
           </p>
           <div class="hero-actions">
             <a class="action primary-action" href="#missions"
-              >Explorer les missions</a
+              >Explorer les missions <PhArrowRight class="size-5 shrink-0" aria-hidden="true" /></a
             >
             <a class="action secondary-action" href="#particulier"
-              >J’ai besoin d’aide</a
+              ><PhHandHeart class="size-5 shrink-0" aria-hidden="true" /> J’ai besoin d’aide</a
             >
           </div>
         </div>
@@ -92,9 +94,7 @@ const examples = [
               class="mission-card"
               :class="example.color"
             >
-              <span class="mission-icon" aria-hidden="true">{{
-                example.icon
-              }}</span>
+              <span class="mission-icon" aria-hidden="true"><component :is="example.icon" :size="28" /></span>
               <p class="category">{{ example.category }}</p>
               <h3>{{ example.title }}</h3>
               <p>{{ example.description }}</p>
@@ -115,7 +115,7 @@ const examples = [
             de votre enfant&nbsp;? Pour préparer une mission, précisez la tâche,
             le lieu, les horaires et la rémunération.
           </p>
-          <RouterLink class="action secondary-action" :to="{ name: 'students' }">Voir les profils étudiants</RouterLink>
+          <RouterLink class="action secondary-action" :to="{ name: 'students' }"><PhUsersThree class="size-5 shrink-0" aria-hidden="true" /> Voir les profils étudiants</RouterLink>
         </div>
       </section>
     </main>
@@ -189,6 +189,7 @@ const examples = [
 }
 
 .action {
+  gap: 0.5rem;
   display: inline-flex;
   align-items: center;
   justify-content: center;

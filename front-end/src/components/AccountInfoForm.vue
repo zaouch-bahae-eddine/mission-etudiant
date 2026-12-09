@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { PhFloppyDisk } from "@phosphor-icons/vue";
 import { reactive } from "vue";
 import Button from "primevue/button";
 import Card from "primevue/card";
@@ -67,7 +68,9 @@ function submit() {
           </label>
           <CommuneFields v-model:city="draft.city" v-model:postal-code="draft.postalCode" :disabled="saving" />
           <div class="sm:col-span-2">
-            <Button type="submit" :loading="saving" label="Enregistrer mes informations" />
+            <Button type="submit" :loading="saving" label="Enregistrer mes informations">
+              <template #icon><PhFloppyDisk class="size-4 shrink-0" aria-hidden="true" /></template>
+            </Button>
           </div>
         </fieldset>
         <Message v-if="error" severity="error">{{ error }}</Message>

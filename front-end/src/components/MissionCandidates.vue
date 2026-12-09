@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { PhArrowCounterClockwise, PhArrowsClockwise, PhCheck, PhUsersThree, PhX } from "@phosphor-icons/vue";
 import { onUnmounted, ref, useId } from "vue";
 import { useRouter } from "vue-router";
 import Button from "primevue/button";
@@ -126,12 +127,16 @@ async function decide(candidate: Candidate, status: Decision) {
       :aria-expanded="expanded"
       :aria-controls="listId"
       @click="toggle"
-    />
+    >
+      <template #icon><PhUsersThree class="size-4 shrink-0" aria-hidden="true" /></template>
+    </Button>
     <div v-show="expanded" :id="listId" class="grid gap-2">
       <Message v-if="decisionError" severity="warn">{{ decisionError }}</Message>
       <template v-if="error">
         <Message severity="error">{{ error }}</Message>
-        <Button label="Réessayer" size="small" text class="justify-self-start" @click="load" />
+        <Button label="Réessayer" size="small" text class="justify-self-start" @click="load">
+          <template #icon><PhArrowsClockwise class="size-4 shrink-0" aria-hidden="true" /></template>
+        </Button>
       </template>
       <p v-else-if="!candidates" role="status" class="text-sm text-slate-600">Chargement des candidatures…</p>
       <p v-else-if="!candidates.length" class="text-sm text-slate-600">Aucune candidature reçue.</p>
@@ -167,13 +172,17 @@ async function decide(candidate: Candidate, status: Decision) {
                 :disabled="!!deciding"
                 :loading="deciding?.id === candidate.id && deciding.status === 'ACCEPTED'"
                 @click="decide(candidate, 'ACCEPTED')"
-              />
+              >
+                <template #icon><PhCheck class="size-4 shrink-0" aria-hidden="true" /></template>
+              </Button>
               <Button
                 label="Refuser" size="small" severity="danger" outlined
                 :disabled="!!deciding"
                 :loading="deciding?.id === candidate.id && deciding.status === 'REJECTED'"
                 @click="decide(candidate, 'REJECTED')"
-              />
+              >
+                <template #icon><PhX class="size-4 shrink-0" aria-hidden="true" /></template>
+              </Button>
             </div>
             <Button
               v-else-if="hasDecision(candidate.status)"
@@ -181,7 +190,9 @@ async function decide(candidate: Candidate, status: Decision) {
               :disabled="!!deciding"
               :loading="deciding?.id === candidate.id && deciding.status === 'PENDING'"
               @click="decide(candidate, 'PENDING')"
-            />
+            >
+              <template #icon><PhArrowCounterClockwise class="size-4 shrink-0" aria-hidden="true" /></template>
+            </Button>
           </div>
         </li>
       </ul>

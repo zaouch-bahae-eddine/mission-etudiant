@@ -1,10 +1,13 @@
 <script setup lang="ts">
+import { PhList } from "@phosphor-icons/vue";
+import Badge from "primevue/badge";
 import { onMounted, onUnmounted, ref, watch } from "vue";
 import { RouterView, useRoute, useRouter } from "vue-router";
 import Button from "primevue/button";
 import Drawer from "primevue/drawer";
 import AccountSidebar from "./components/AccountSidebar.vue";
 import SiteBrand from "./components/SiteBrand.vue";
+import { useMessagingSocket, type ChatMessage, type ReadReceipt } from "./messaging";
 import { Routes } from "./router";
 import { useAccountStore } from "./stores/account";
 import { useSessionStore } from "./stores/session";
@@ -16,7 +19,42 @@ const router = useRouter();
 const desktopQuery = window.matchMedia("(min-width: 1024px)");
 const desktop = ref(desktopQuery.matches);
 const drawerOpen = ref(false);
+const messaging = useMessagingSocket();
+const unreadCount = ref(0);
+let messagingUserId: string | undefined;
+let unreadVersion = 0;
+let unreadTimer: ReturnType<typeof setTimeout> | undefined;
 let signingOut = false;
+
+function refreshUnread() {
+  if (!messaging.connected.value) return;
+  const version = ++unreadVersion;
+  clearTimeout(unreadTimer);
+  unreadTimer = setTimeout(async () => {
+    try {
+      const { count, userId } = await messaging.request("message:unread", {});
+      if (version !== unreadVersion) return;
+      messagingUserId = userId;
+      unreadCount.value = count;
+    } catch {
+      // Keep the last count and refresh it when the connection resumes.
+    }
+  }, 80);
+}
+
+watch(messaging.connected, (online) => {
+  if (online) refreshUnread();
+  else {
+    unreadVersion++;
+    clearTimeout(unreadTimer);
+  }
+});
+messaging.socket.on("message:new", (message: ChatMessage) => {
+  if (message.senderId !== messagingUserId) refreshUnread();
+});
+messaging.socket.on("message:read", (receipt: ReadReceipt) => {
+  if (!messagingUserId || receipt.userId === messagingUserId) refreshUnread();
+});
 
 function resize(event: MediaQueryListEvent) {
   desktop.value = event.matches;
@@ -25,16 +63,31 @@ function resize(event: MediaQueryListEvent) {
 
 onMounted(() => desktopQuery.addEventListener("change", resize));
 onUnmounted(() => {
+  unreadVersion++;
+  clearTimeout(unreadTimer);
   desktopQuery.removeEventListener("change", resize);
   account.reset();
 });
 
 watch(() => sessionStore.session, (session, _, onCleanup) => {
+  unreadVersion++;
+  clearTimeout(unreadTimer);
+  unreadCount.value = 0;
+  messagingUserId = undefined;
   account.reset();
   if (!session) {
-    if (!signingOut) void router.replace({ name: Routes.LOGIN.name, query: { redirect: String(route.name) } });
+    if (!signingOut && route.meta.requiresSession) {
+      void router.replace({
+        name: Routes.LOGIN.name,
+        query: {
+          redirect: String(route.name),
+          mission: route.name === Routes.MISSION_DETAILS.name ? route.params.id : undefined,
+        },
+      });
+    }
     return;
   }
+  messaging.connect();
   const request = new AbortController();
   onCleanup(() => request.abort());
   void account.load(request.signal);
@@ -51,9 +104,16 @@ function signOut() {
 </script>
 
 <template>
-  <div class="min-h-dvh bg-violet-50 lg:grid lg:grid-cols-[17rem_minmax(0,1fr)]">
+  <div
+    v-if="sessionStore.session || route.meta.requiresSession"
+    class="min-h-dvh bg-violet-50 lg:grid lg:grid-cols-[17rem_minmax(0,1fr)]"
+    :class="{ 'account-messaging grid h-dvh grid-rows-[auto_minmax(0,1fr)] overflow-hidden lg:grid-rows-[minmax(0,1fr)]': route.name === Routes.MESSAGES.name }"
+  >
+    <span role="status" class="sr-only">
+      {{ unreadCount ? `${unreadCount} message${unreadCount === 1 ? '' : 's'} non lu${unreadCount === 1 ? '' : 's'}` : "" }}
+    </span>
     <aside v-if="desktop" class="sticky top-0 h-dvh min-w-0 overflow-x-hidden overflow-y-auto border-r border-violet-100">
-      <AccountSidebar @sign-out="signOut" />
+      <AccountSidebar :unread-count="unreadCount" @sign-out="signOut" />
     </aside>
     <template v-else>
       <header class="sticky top-0 z-30 flex items-center justify-between border-b border-violet-100 bg-white px-4 py-2">
@@ -65,21 +125,41 @@ function signOut() {
           aria-haspopup="dialog"
           :aria-expanded="drawerOpen"
           @click="drawerOpen = true"
-        />
+        >
+          <template #default>
+            <PhList class="size-4 shrink-0" aria-hidden="true" />
+            <span>Menu</span>
+            <Badge v-if="unreadCount" :value="unreadCount > 99 ? '99+' : unreadCount" severity="danger" aria-hidden="true" />
+          </template>
+        </Button>
       </header>
       <Drawer
         v-model:visible="drawerOpen"
-        header="Menu du compte"
         aria-label="Menu du compte"
+        :show-close-icon="false"
         position="left"
         :style="{ width: 'min(20rem, 92vw)' }"
-        :pt="{ content: { class: 'min-w-0 flex-1', style: { overflowX: 'hidden', padding: 0 } } }"
+        :pt="{
+          header: { class: 'hidden!' },
+          content: { class: 'min-w-0 flex-1', style: { overflowX: 'hidden', padding: 0 } },
+        }"
       >
-        <AccountSidebar @navigate="drawerOpen = false" @sign-out="signOut" />
+        <AccountSidebar :unread-count="unreadCount" @navigate="drawerOpen = false" @sign-out="signOut" />
       </Drawer>
     </template>
-    <div class="min-w-0">
+    <div class="min-h-0 min-w-0">
       <RouterView />
     </div>
   </div>
+  <RouterView v-else />
 </template>
+
+<style>
+html:has(.account-messaging),
+body:has(.account-messaging),
+#app:has(.account-messaging) {
+  height: 100dvh;
+  margin: 0;
+  overflow: clip;
+}
+</style>

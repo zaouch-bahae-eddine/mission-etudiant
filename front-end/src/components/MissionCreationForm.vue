@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { PhPaperPlaneRight, PhPencilSimple, PhPlus, PhX } from "@phosphor-icons/vue";
 import { onUnmounted, reactive, ref } from "vue";
 import { Temporal } from "temporal-polyfill";
 import Button from "primevue/button";
@@ -74,7 +75,9 @@ async function submit() {
 </script>
 
 <template>
-  <Button :label="mission ? 'Modifier' : 'Créer une mission'" :outlined="!!mission" @click="open" />
+  <Button :label="mission ? 'Modifier' : 'Créer une mission'" :outlined="!!mission" @click="open">
+    <template #icon><PhPencilSimple v-if="mission" class="size-4 shrink-0" aria-hidden="true" /><PhPlus v-else class="size-4 shrink-0" aria-hidden="true" /></template>
+  </Button>
   <Dialog
     v-model:visible="visible"
     modal
@@ -108,8 +111,12 @@ async function submit() {
       </fieldset>
       <Message v-if="error" severity="error">{{ error }}</Message>
       <div class="flex flex-wrap justify-end gap-2">
-        <Button type="button" label="Annuler" outlined :disabled="saving" @click="visible = false" />
-        <Button type="submit" :label="mission ? 'Enregistrer' : 'Publier la mission'" :loading="saving" />
+        <Button type="button" label="Annuler" outlined :disabled="saving" @click="visible = false">
+          <template #icon><PhX class="size-4 shrink-0" aria-hidden="true" /></template>
+        </Button>
+        <Button type="submit" :label="mission ? 'Enregistrer' : 'Publier la mission'" :loading="saving">
+          <template #icon><PhPaperPlaneRight class="size-4 shrink-0" aria-hidden="true" /></template>
+        </Button>
       </div>
     </form>
   </Dialog>

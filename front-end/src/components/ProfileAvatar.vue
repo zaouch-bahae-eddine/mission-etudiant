@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { PhCamera, PhTrash } from "@phosphor-icons/vue";
 import { computed, ref, watch } from "vue";
 import Button from "primevue/button";
 import Message from "primevue/message";
@@ -65,7 +66,9 @@ function removeAvatar() {
             size="small"
             outlined
             @click="fileInput?.click()"
-          />
+          >
+            <template #icon><PhCamera class="size-4 shrink-0" aria-hidden="true" /></template>
+          </Button>
           <Button
             v-if="url"
             type="button"
@@ -75,7 +78,9 @@ function removeAvatar() {
             severity="secondary"
             text
             @click="removeAvatar"
-          />
+          >
+            <template #icon><PhTrash class="size-4 shrink-0" aria-hidden="true" /></template>
+          </Button>
         </div>
         <p v-if="saving" role="status" class="text-sm text-slate-600">Mise à jour de la photo…</p>
         <p v-else class="text-sm text-slate-600">JPEG ou PNG, 5 Mo maximum.</p>

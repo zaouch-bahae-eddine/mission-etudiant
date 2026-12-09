@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { PhFloppyDisk } from "@phosphor-icons/vue";
 import Button from "primevue/button";
 import { reactive } from "vue";
 import type { StudentProfile } from "./StudentProfileDetails.vue";
@@ -112,7 +113,9 @@ function submit() {
         <textarea v-model="draft.experience" :class="inputClass" rows="3" />
       </label>
       <div class="sm:col-span-2">
-        <Button type="submit" :loading="saving" :label="profile ? 'Enregistrer' : 'Créer le profil'" />
+        <Button type="submit" :loading="saving" :label="profile ? 'Enregistrer' : 'Créer le profil'">
+          <template #icon><PhFloppyDisk class="size-4 shrink-0" aria-hidden="true" /></template>
+        </Button>
       </div>
     </fieldset>
   </form>

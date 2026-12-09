@@ -103,11 +103,20 @@ describe('MissionController (integration)', () => {
             const theirs = await http.get('/mission/me').set(headers(other.id)).expect(200);
             expect(theirs.body.missions).toEqual([]);
             const path = '/mission/' + missionId;
+            await http.get(path).expect(401);
+            await http.get(path).set(headers(owner.id)).expect(200)
+                .expect(({ body }) => expect(body).toMatchObject({ ...input, ownMission: true, applicationStatus: null }));
+            await http.get(path).set(headers(other.id)).expect(200)
+                .expect(({ body }) => expect(body).toMatchObject({ ...input, ownMission: false, applicationStatus: null }));
+            const application = await http.post(path + '/applications').set(headers(other.id)).expect(201);
+            await http.get(path).set(headers(other.id)).expect(200)
+                .expect(({ body }) => expect(body.applicationStatus).toBe(application.body.status));
             await http.put(path).set(headers(other.id)).send({ title: 'Intrusion' }).expect(404);
             await http.delete(path).set(headers(other.id)).expect(404);
             await http.put(path).set(headers(owner.id)).send({ title: 'Mission modifiée', datetime: input.datetime })
                 .expect(200).expect(({ body }) => expect(body.title).toBe('Mission modifiée'));
             await http.delete(path).set(headers(owner.id)).expect(200, 'true');
+            await http.get(path).set(headers(other.id)).expect(404);
             const remaining = await http.get('/mission/me').set(headers(owner.id)).expect(200);
             expect(remaining.body.missions).toEqual([]);
         } finally {

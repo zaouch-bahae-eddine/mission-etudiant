@@ -12,6 +12,7 @@ import {
 import { InjectModel } from '@nestjs/sequelize';
 import { User } from '../users/user.model.js';
 import { UsersService } from '../users/users.service.js';
+import { MissionsService } from '../missions/missions.service.js';
 import { StudentAvailabilityService } from './availability/student-availability.service.js';
 import { StudentProfile } from './profile/student-profile.model.js';
 import { StudentSkillService } from './student-skills/student-skill.service.js';
@@ -33,6 +34,7 @@ export class PublicStudentController {
         private readonly skillsService: StudentSkillService,
         private readonly availabilityService: StudentAvailabilityService,
         private readonly verifications: StudentVerificationRepository,
+        private readonly missionsService: MissionsService,
     ) {}
 
     @Get()
@@ -84,6 +86,29 @@ export class PublicStudentController {
             availability: availability.map(({ id, dayOfWeek, startTime, endTime }) => ({
                 id: Number(id), dayOfWeek, startTime, endTime,
             })),
+        };
+    }
+
+    @Get(':id/missions')
+    @Header('Cache-Control', 'no-store')
+    async missions(
+        @Param('id', ParseIntPipe) id: number,
+        @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number,
+    ) {
+        if (!Number.isSafeInteger(id) || id < 1 || id > 2_147_483_647) throw new NotFoundException();
+        if (!Number.isSafeInteger(page) || page < 1 || page > 1_000_000) {
+            throw new BadRequestException('Page invalide');
+        }
+        if (!await this.profiles.findByPk(id, { attributes: ['userId'], include: [publicAccount] })) {
+            throw new NotFoundException();
+        }
+        const { rows, count } = await this.missionsService.findPage(page, pageSize, id);
+        return {
+            missions: rows.map(({ id, title, description, location, datetime, price }) => ({
+                id, title, description, location, datetime, price,
+            })),
+            totalRecords: count,
+            pageSize,
         };
     }
 

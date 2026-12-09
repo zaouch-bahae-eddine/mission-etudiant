@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { PhArrowsClockwise, PhFloppyDisk, PhPlus, PhTrash } from "@phosphor-icons/vue";
 import { onMounted, onUnmounted, ref } from "vue";
 import Button from "primevue/button";
 import Card from "primevue/card";
@@ -6,8 +7,10 @@ import Dialog from "primevue/dialog";
 import Message from "primevue/message";
 import Toast from "primevue/toast";
 import { useToast } from "primevue/usetoast";
+import planningMascot from "./assets/Taupe-planning.png";
 import { availabilityEndpoint, fullDayHours, isFullDay, weekdays, type AvailabilityRange, type AvailabilitySlot } from "./availability";
 import AvailabilityCalendar from "./components/AvailabilityCalendar.vue";
+import PageHeader from "./components/PageHeader.vue";
 import { useSessionStore } from "./stores/session";
 
 type SlotDraft = AvailabilityRange & { id?: number };
@@ -128,12 +131,15 @@ async function removeSlot(id: number) {
   <main class="min-h-screen bg-violet-50 px-4 py-8 text-slate-900 sm:px-6 sm:py-12">
     <Toast :breakpoints="{ '480px': { width: 'calc(100vw - 2rem)', right: '1rem' } }" />
     <div class="mx-auto grid max-w-6xl gap-5">
-      <header class="grid gap-3">
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <h1 class="text-3xl font-bold">Mes disponibilités</h1>
-          <Button v-if="slots" label="Ajouter un créneau" :disabled="saving" @click="openCreate()" />
-        </div>
-      </header>
+      <PageHeader
+        title="Mes disponibilités" description="Organise ta semaine et indique quand tu es disponible."
+        :illustration="{ src: planningMascot, width: 1536, height: 1024 }"
+      />
+      <div v-if="slots" class="flex justify-end">
+        <Button label="Ajouter un créneau" :disabled="saving" @click="openCreate()">
+          <template #icon><PhPlus class="size-4 shrink-0" aria-hidden="true" /></template>
+        </Button>
+      </div>
 
       <Card>
         <template #content>
@@ -148,7 +154,9 @@ async function removeSlot(id: number) {
           </div>
           <div v-else-if="loadingError" class="grid justify-items-start gap-3">
             <Message severity="error">{{ loadingError }}</Message>
-            <Button label="Réessayer" outlined @click="load" />
+            <Button label="Réessayer" outlined @click="load">
+              <template #icon><PhArrowsClockwise class="size-4 shrink-0" aria-hidden="true" /></template>
+            </Button>
           </div>
           <p v-else role="status">Chargement des disponibilités…</p>
         </template>
@@ -201,8 +209,12 @@ async function removeSlot(id: number) {
             text
             :disabled="saving"
             @click="removeSlot(draft.id)"
-          />
-          <Button type="submit" label="Enregistrer" :loading="saving" />
+          >
+            <template #icon><PhTrash class="size-4 shrink-0" aria-hidden="true" /></template>
+          </Button>
+          <Button type="submit" label="Enregistrer" :loading="saving">
+            <template #icon><PhFloppyDisk class="size-4 shrink-0" aria-hidden="true" /></template>
+          </Button>
         </div>
       </form>
     </Dialog>

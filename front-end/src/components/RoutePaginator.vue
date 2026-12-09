@@ -3,7 +3,9 @@ import { watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import Paginator, { type PageState } from "primevue/paginator";
 
-const props = defineProps<{ page: number; pageSize: number; totalRecords: number }>();
+const props = withDefaults(defineProps<{ page: number; pageSize: number; totalRecords: number; queryKey?: string }>(), {
+  queryKey: "page",
+});
 const route = useRoute();
 const router = useRouter();
 const layout = {
@@ -12,7 +14,7 @@ const layout = {
 };
 
 function location(page: number) {
-  return { query: { ...route.query, page: page === 1 ? undefined : page } };
+  return { query: { ...route.query, [props.queryKey]: page === 1 ? undefined : page } };
 }
 
 function changePage(event: PageState) {

@@ -4,7 +4,7 @@ import type { AccountInfo } from "../components/AccountInfoForm.vue";
 import type { StudentProfile } from "../components/StudentProfileDetails.vue";
 import { useSessionStore } from "./session";
 
-type AccountProfile = AccountInfo & { email: string; avatarUrl: string | null };
+type AccountProfile = AccountInfo & { id: number; email: string; avatarUrl: string | null };
 type StudentResponse = {
   profile: (StudentProfile & { studentVerification: string | null }) | null;
   studentVerification: string | null;

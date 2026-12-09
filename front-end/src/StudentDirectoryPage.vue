@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import { PhArrowLeft, PhArrowRight } from "@phosphor-icons/vue";
 import { RouterLink, useRoute } from "vue-router";
 import Message from "primevue/message";
 import PublicStudentAvatar from "./components/PublicStudentAvatar.vue";
@@ -32,8 +33,8 @@ watch(page, async (currentPage, _, onCleanup) => {
 <template>
   <main class="min-h-screen bg-violet-50/60 px-5 py-8 text-slate-950 sm:py-12">
     <div class="mx-auto grid max-w-5xl gap-6">
-      <RouterLink class="w-fit rounded-sm text-sm font-semibold text-violet-800 hover:underline" :to="{ name: Routes.HOME.name }">
-        ← Retour à l’accueil
+      <RouterLink class="inline-flex w-fit items-center gap-2 rounded-sm text-sm font-semibold text-violet-800 hover:underline" :to="{ name: Routes.HOME.name }">
+        <PhArrowLeft class="size-4 shrink-0" aria-hidden="true" /> Retour à l’accueil
       </RouterLink>
       <header class="rounded-3xl border border-violet-200 bg-linear-to-br from-violet-100 to-white p-6 sm:p-9">
         <h1 class="text-3xl font-bold tracking-tight sm:text-4xl">Profils étudiants</h1>
@@ -53,7 +54,7 @@ watch(page, async (currentPage, _, onCleanup) => {
                   <h2 class="break-words font-bold text-slate-950">{{ student.name || "Profil étudiant" }}</h2>
                   <p v-if="student.city" class="break-words text-sm text-slate-600">{{ student.city }}</p>
                 </div>
-                <span class="ml-auto shrink-0 text-lg text-violet-800" aria-hidden="true">→</span>
+                <PhArrowRight class="ml-auto size-5 shrink-0 text-violet-800" aria-hidden="true" />
               </div>
               <div v-if="student.studyField || student.university || student.hourlyRate !== null" class="grid gap-2 border-t border-slate-100 pt-4 text-sm">
                 <p v-if="student.studyField || student.university" class="break-words text-slate-700">

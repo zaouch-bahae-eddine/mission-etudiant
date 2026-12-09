@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from "vue";
+import { onMounted, onUnmounted, ref, watch } from "vue";
+import { useRoute } from "vue-router";
 import { storeToRefs } from "pinia";
 import Card from "primevue/card";
 import Message from "primevue/message";
@@ -17,10 +18,17 @@ import type { StudentProfileUpdate } from "./components/StudentProfileForm.vue";
 import StudentVerificationPage from "./StudentVerificationPage.vue";
 import { studentProfilePath, useAccountStore } from "./stores/account";
 import { useSessionStore } from "./stores/session";
+import { verificationAnchor } from "./router";
 
 const sessionStore = useSessionStore();
 const toast = useToast();
 const { profile, error, studentProfile, studentVerification, studentProfileError } = storeToRefs(useAccountStore());
+const route = useRoute();
+watch([() => route.hash, studentVerification, profile], ([hash, status]) => {
+  if (hash === verificationAnchor && status !== undefined && status !== "VERIFIED") {
+    document.getElementById(verificationAnchor.slice(1))?.scrollIntoView();
+  }
+}, { flush: "post", immediate: true });
 const savingAccount = ref(false);
 const accountError = ref("");
 const savingAvatar = ref(false);
@@ -209,18 +217,20 @@ async function toggleSkill(id: number) {
         @save="saveStudentProfile"
       />
       <AvailabilitySummary :slots="availabilitySlots" :error="availabilityError" edit />
+      <StudentVerificationPage
+        v-if="sessionStore.session && studentVerification !== undefined && studentVerification !== 'VERIFIED'"
+        :id="verificationAnchor.slice(1)"
+        class="scroll-mt-20"
+        embedded
+        :status="studentVerification"
+        @submitted="studentVerification = $event"
+      />
       <StudentSkills
         :selection="skillSelection"
         :has-profile="!!studentProfile"
         :saving="savingSkill"
         :error="skillError"
         @toggle="toggleSkill"
-      />
-      <StudentVerificationPage
-        v-if="sessionStore.session && studentVerification !== undefined && studentVerification !== 'VERIFIED'"
-        embedded
-        :status="studentVerification"
-        @submitted="studentVerification = $event"
       />
     </div>
   </main>

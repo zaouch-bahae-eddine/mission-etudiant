@@ -40,3 +40,11 @@ npm run dev
 ```sh
 npm run build
 ```
+
+### Messagerie
+
+En développement, Vite transmet `/socket.io` au serveur Nest sur le port 3000.
+En production, le proxy du site doit transmettre ce chemin au serveur Nest avec
+la prise en charge des connexions WebSocket. Si le serveur Socket.IO est sur
+une autre origine, définis `VITE_MESSAGING_ORIGIN` dans le front-end et ajoute
+l’origine du front-end à `MESSAGING_CORS_ORIGINS` dans le back-end.

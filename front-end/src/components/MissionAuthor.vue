@@ -16,7 +16,7 @@ const router = useRouter();
     v-bind="hasPublicProfile
       ? { href: router.resolve({ name: Routes.PUBLIC_STUDENT.name, params: { id } }).href }
       : { type: 'button', 'aria-haspopup': 'dialog' }"
-    class="flex min-w-0 cursor-pointer items-center gap-2 rounded-lg text-left text-sm font-semibold text-violet-900 hover:bg-violet-50 focus-visible:outline-2"
+    class="flex min-w-0 cursor-pointer items-center gap-2 rounded-lg text-left text-sm font-semibold text-violet-900 hover:bg-violet-50 focus-visible:outline-2 p-1"
     @click="!hasPublicProfile && (visible = true)"
   >
     <PublicStudentAvatar class="size-9" :name="name ?? ''" :url="avatarUrl" />

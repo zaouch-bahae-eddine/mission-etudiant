@@ -146,3 +146,43 @@ CREATE TABLE
     );
 
 CREATE INDEX idx_mission_applications_user ON mission_applications (user_id);
+
+
+-- MESSAGING --
+
+CREATE TABLE conversations (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    mission_id BIGINT NOT NULL REFERENCES missions(id),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    deleted_at TIMESTAMPTZ
+);
+
+CREATE TABLE conversation_participants (
+    conversation_id BIGINT NOT NULL
+        REFERENCES conversations(id),
+
+    user_id BIGINT NOT NULL
+        REFERENCES users(id),
+
+    last_read_message_id BIGINT,
+    last_read_at TIMESTAMPTZ,
+
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    deleted_at TIMESTAMPTZ,
+
+    PRIMARY KEY (conversation_id, user_id)
+);
+
+CREATE TABLE messages (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    conversation_id BIGINT NOT NULL REFERENCES conversations(id),
+    sender_id BIGINT NOT NULL REFERENCES users(id),
+    content TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ,
+    deleted_at TIMESTAMPTZ
+);
+
+CREATE INDEX idx_messages_history
+ON messages(conversation_id, id DESC);
+
