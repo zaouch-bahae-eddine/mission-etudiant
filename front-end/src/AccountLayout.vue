@@ -11,6 +11,7 @@ import { useMessagingSocket, type ChatMessage, type ReadReceipt } from "./messag
 import { Routes } from "./router";
 import { useAccountStore } from "./stores/account";
 import { useSessionStore } from "./stores/session";
+import { useMessagingCache } from "./stores/messagingCache";
 
 const account = useAccountStore();
 const sessionStore = useSessionStore();
@@ -20,10 +21,13 @@ const desktopQuery = window.matchMedia("(min-width: 1024px)");
 const desktop = ref(desktopQuery.matches);
 const drawerOpen = ref(false);
 const messaging = useMessagingSocket();
+const messagingCache = useMessagingCache();
 const unreadCount = ref(0);
 let messagingUserId: string | undefined;
 let unreadVersion = 0;
 let unreadTimer: ReturnType<typeof setTimeout> | undefined;
+let listTimer: ReturnType<typeof setTimeout> | undefined;
+let cacheTimer: ReturnType<typeof setInterval> | undefined;
 let signingOut = false;
 
 function refreshUnread() {
@@ -42,18 +46,43 @@ function refreshUnread() {
   }, 80);
 }
 
+function refreshConversations() {
+  if (messaging.connected.value) {
+    void messagingCache.refreshList(() => messaging.request("conversation:list", {}));
+  }
+}
+
+function conversationsChanged() {
+  messagingCache.invalidateList();
+  clearTimeout(listTimer);
+  listTimer = setTimeout(refreshConversations, 80);
+}
+
 watch(messaging.connected, (online) => {
-  if (online) refreshUnread();
+  if (online) {
+    refreshUnread();
+    refreshConversations();
+  }
   else {
     unreadVersion++;
     clearTimeout(unreadTimer);
+    clearTimeout(listTimer);
   }
 });
 messaging.socket.on("message:new", (message: ChatMessage) => {
+  messagingCache.receiveMessage(message);
+  conversationsChanged();
   if (message.senderId !== messagingUserId) refreshUnread();
 });
 messaging.socket.on("message:read", (receipt: ReadReceipt) => {
+  messagingCache.receiveRead(receipt);
+  conversationsChanged();
   if (!messagingUserId || receipt.userId === messagingUserId) refreshUnread();
+});
+messaging.socket.on("conversation:new", conversationsChanged);
+messaging.socket.on("conversation:updated", conversationsChanged);
+watch(() => route.name, (name) => {
+  if (name === Routes.MESSAGES.name) refreshConversations();
 });
 
 function resize(event: MediaQueryListEvent) {
@@ -61,10 +90,17 @@ function resize(event: MediaQueryListEvent) {
   if (desktop.value) drawerOpen.value = false;
 }
 
-onMounted(() => desktopQuery.addEventListener("change", resize));
+onMounted(() => {
+  desktopQuery.addEventListener("change", resize);
+  cacheTimer = setInterval(() => {
+    if (!messagingCache.isFresh()) refreshConversations();
+  }, 5_000);
+});
 onUnmounted(() => {
   unreadVersion++;
   clearTimeout(unreadTimer);
+  clearTimeout(listTimer);
+  clearInterval(cacheTimer);
   desktopQuery.removeEventListener("change", resize);
   account.reset();
 });
@@ -72,6 +108,7 @@ onUnmounted(() => {
 watch(() => sessionStore.session, (session, _, onCleanup) => {
   unreadVersion++;
   clearTimeout(unreadTimer);
+  clearTimeout(listTimer);
   unreadCount.value = 0;
   messagingUserId = undefined;
   account.reset();

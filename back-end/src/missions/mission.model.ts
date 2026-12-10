@@ -1,5 +1,8 @@
 import { Table, Column, Model, DataType, DeletedAt } from 'sequelize-typescript';
 
+export const missionStatuses = ['OPEN', 'ASSIGNED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'] as const;
+export type MissionStatus = (typeof missionStatuses)[number];
+
 @Table({
     tableName: 'missions',
     timestamps: true,
@@ -7,6 +10,21 @@ import { Table, Column, Model, DataType, DeletedAt } from 'sequelize-typescript'
     paranoid: true,
 })
 export class Mission extends Model {
+    @Column({
+        type: DataType.INTEGER,
+        allowNull: true,
+        references: { model: 'mission_categories', key: 'id' },
+        onDelete: 'SET NULL',
+    })
+    declare categoryId: number | null;
+
+    @Column({
+        type: DataType.ENUM(...missionStatuses),
+        allowNull: false,
+        defaultValue: 'OPEN',
+    })
+    declare status: MissionStatus;
+
     @DeletedAt
     @Column(DataType.DATE)
     declare deletedAt: Date | null;

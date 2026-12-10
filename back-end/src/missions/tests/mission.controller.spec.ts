@@ -4,13 +4,14 @@ import { JwtService } from '@nestjs/jwt';
 import request from 'supertest';
 import { MissionController } from '../mission.controller.js';
 import { Mission } from '../mission.model.js';
+import { MissionCategory } from '../mission-category.model.js';
 import { getTestingModule } from '../../test/setup.js';
 import { MissionSpecHelper } from './mission-spec-helper.js';
 import { UserSpecHelper } from '../../users/tests/user-spec-helper.js';
 import { UsersService } from '../../users/users.service.js';
 
 describe('MissionController (integration)', () => {
-    let httpApp: INestApplication | undefined;
+    let httpApp: INestApplication;
     let controller: MissionController;
     let missionHelper: MissionSpecHelper;
     let userHelper: UserSpecHelper;
@@ -20,6 +21,8 @@ describe('MissionController (integration)', () => {
             getTestingModule().get<MissionController>(MissionController);
         missionHelper = new MissionSpecHelper();
         userHelper = new UserSpecHelper();
+        httpApp = getTestingModule().createNestApplication();
+        await httpApp.init();
     });
 
     afterAll(async () => {
@@ -28,6 +31,56 @@ describe('MissionController (integration)', () => {
 
     it.concurrent('should be defined', () => {
         expect(controller).toBeDefined();
+    });
+
+    it('filters and sorts the complete feed before paginating it', async () => {
+        const module = getTestingModule();
+        const owner = await userHelper.createUserSpec();
+        const firstCategory = await MissionCategory.create({ name: `Catégorie A ${owner.id}` });
+        const secondCategory = await MissionCategory.create({ name: `Catégorie B ${owner.id}` });
+        const keyword = `verif${owner.id}`;
+        const input = {
+            authorId: owner.id,
+            categoryId: firstCategory.id,
+            title: `Réparation ${keyword}`,
+            description: 'Vélo',
+            location: 'Saint-Étienne 42000',
+            datetime: new Date('2027-01-15T10:00:00Z'),
+        };
+        try {
+            await Mission.bulkCreate([
+                ...Array.from({ length: 13 }, (_, index) => ({
+                    ...input,
+                    categoryId: index % 2 ? firstCategory.id : secondCategory.id,
+                    price: String((index + 1) * 10),
+                    createdAt: new Date(Date.UTC(2026, 9, 1 + index)),
+                })),
+                { ...input, location: 'Lyon', price: '1' },
+                { ...input, categoryId: null, price: '2' },
+                { ...input, description: 'Chaise', price: '3' },
+            ]);
+            const jwt = module.get(JwtService).sign({ sub: owner.id, type: 'access' });
+            const http = request(httpApp.getHttpServer());
+            const filters = { q: `${keyword.toUpperCase()} velo`, city: 'SAINT-ETIENNE', categories: `${firstCategory.id},${secondCategory.id}` };
+            const feed = (query: Record<string, string | number>) =>
+                http.get('/mission/feed').auth(jwt, { type: 'bearer' }).query({ ...filters, ...query });
+
+            const { body: firstPage } = await feed({ sort: 'price-asc' }).expect(200);
+            expect(firstPage).toMatchObject({ totalRecords: 13, pageSize: 12, hasNextPage: true });
+            expect(firstPage.missions.map(({ price }) => Number(price))).toEqual(Array.from({ length: 12 }, (_, i) => (i + 1) * 10));
+            const { body: secondPage } = await feed({ sort: 'price-asc', page: 2 }).expect(200);
+            expect(secondPage).toMatchObject({ totalRecords: 13, hasNextPage: false, missions: [{ price: '130.00' }] });
+            for (const [sort, price] of [['oldest', '10.00'], ['recent', '130.00'], ['price-desc', '130.00']]) {
+                const { body } = await feed({ sort }).expect(200);
+                expect(body.missions[0].price).toBe(price);
+            }
+            await feed({ categories: '0,2' }).expect(400);
+        } finally {
+            await Mission.destroy({ where: { authorId: owner.id }, force: true });
+            await firstCategory.destroy();
+            await secondCategory.destroy();
+            await module.get(UsersService).delete(owner.id);
+        }
     });
 
     it.concurrent('should return missions from PostgreSQL using the requested filters', async () => {
@@ -75,10 +128,7 @@ describe('MissionController (integration)', () => {
         const headers = (id: number) => ({
             Authorization: 'Bearer ' + jwt.sign({ sub: id, type: 'access' }),
         });
-        const app = module.createNestApplication();
-        httpApp = app;
-        await app.init();
-        const http = request(app.getHttpServer());
+        const http = request(httpApp.getHttpServer());
         const input = {
             title: 'Mission créée depuis le formulaire',
             description: 'Aide aux devoirs',
@@ -95,11 +145,11 @@ describe('MissionController (integration)', () => {
                 .send({ ...input, datetime: 'invalid' }).expect(400);
             const { body } = await http.post('/mission').set(headers(owner.id)).send(input).expect(201);
             missionId = body.id;
-            expect(body).toMatchObject({ ...input, authorId: owner.id });
+            expect(body).toMatchObject({ ...input, authorId: owner.id, status: 'OPEN' });
 
             const mine = await http.get('/mission/me').set(headers(owner.id)).expect(200);
             expect(mine.body.missions).toHaveLength(1);
-            expect(mine.body.missions[0]).toMatchObject({ id: missionId, title: input.title });
+            expect(mine.body.missions[0]).toMatchObject({ id: missionId, title: input.title, status: 'OPEN' });
             const theirs = await http.get('/mission/me').set(headers(other.id)).expect(200);
             expect(theirs.body.missions).toEqual([]);
             const path = '/mission/' + missionId;
@@ -113,6 +163,17 @@ describe('MissionController (integration)', () => {
                 .expect(({ body }) => expect(body.applicationStatus).toBe(application.body.status));
             await http.put(path).set(headers(other.id)).send({ title: 'Intrusion' }).expect(404);
             await http.delete(path).set(headers(other.id)).expect(404);
+            const statusPath = path + '/status';
+            await http.patch(statusPath).send({ status: 'IN_PROGRESS' }).expect(401);
+            await http.patch(statusPath).set(headers(other.id)).send({ status: 'IN_PROGRESS' }).expect(404);
+            await http.patch(statusPath).set(headers(owner.id)).send({ status: 'invalid' }).expect(400);
+            await http.patch(statusPath).set(headers(owner.id))
+                .send({ status: 'IN_PROGRESS', title: 'Intrusion' }).expect(400);
+            await http.put(path).set(headers(owner.id)).send({ status: 'IN_PROGRESS' }).expect(400);
+            await http.patch(statusPath).set(headers(owner.id)).send({ status: 'IN_PROGRESS' })
+                .expect(200).expect(({ body }) => expect(body).toMatchObject({ ...input, status: 'IN_PROGRESS' }));
+            await http.get(path).set(headers(other.id)).expect(200)
+                .expect(({ body }) => expect(body.status).toBe('IN_PROGRESS'));
             await http.put(path).set(headers(owner.id)).send({ title: 'Mission modifiée', datetime: input.datetime })
                 .expect(200).expect(({ body }) => expect(body.title).toBe('Mission modifiée'));
             await http.delete(path).set(headers(owner.id)).expect(200, 'true');

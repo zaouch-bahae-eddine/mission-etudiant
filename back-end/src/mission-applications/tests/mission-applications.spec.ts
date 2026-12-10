@@ -167,10 +167,26 @@ describe('Mission applications (HTTP and PostgreSQL)', () => {
             .set('Authorization', student.authorization)
             .expect(409);
 
+        const redis = getTestingModule().get<Redis>(getRedisConnectionToken());
+        const otherStudentKey = `mission_applications:user:${otherStudent.id}`;
+        const studentKey = `mission_applications:user:${student.id}`;
+        const missionKey = `mission_applications:mission:${mission.id}`;
+        await http.get(path).set('Authorization', owner.authorization).expect(200);
+        expect(await redis.ttl(missionKey)).toBeGreaterThan(295);
+        expect(await redis.ttl(missionKey)).toBeLessThanOrEqual(300);
+        expect(await redis.get(otherStudentKey)).toBe('[]');
+        expect(await redis.ttl(otherStudentKey)).toBeGreaterThan(86_390);
+        expect(await redis.ttl(otherStudentKey)).toBeLessThanOrEqual(86_400);
+        await http.get(ownPath).set('Authorization', student.authorization).expect(200);
+        const studentCache = await redis.get(studentKey);
+        expect(studentCache).not.toBeNull();
         const secondApplication = await http
             .post(path)
             .set('Authorization', otherStudent.authorization)
             .expect(201);
+        expect(await redis.get(otherStudentKey)).toBeNull();
+        expect(await redis.get(missionKey)).toBeNull();
+        expect(await redis.get(studentKey)).toBe(studentCache);
         const ownerList = await http
             .get(path)
             .set('Authorization', owner.authorization)
@@ -196,9 +212,6 @@ describe('Mission applications (HTTP and PostgreSQL)', () => {
                 .expect(200, ownerList.body);
             expect(findAll).not.toHaveBeenCalled();
 
-            const redis = getTestingModule().get<Redis>(
-                getRedisConnectionToken(),
-            );
             const get = vi
                 .spyOn(redis, 'get')
                 .mockRejectedValueOnce(new Error('Redis unavailable'));

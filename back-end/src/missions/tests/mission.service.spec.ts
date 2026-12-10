@@ -4,6 +4,10 @@ import { AppModule } from '../../app.module.js';
 import { getTestingModule } from '../../test/setup.js';
 import { UserSpecHelper } from '../../users/tests/user-spec-helper.js';
 import { Mission } from '../mission.model.js';
+import { getRedisConnectionToken } from '@nestjs-modules/ioredis';
+import type { Redis } from 'ioredis';
+import { MissionSpecHelper } from './mission-spec-helper.js';
+import { UsersService } from '../../users/users.service.js';
 
 describe('MissionsService', () => {
     let service: MissionsService;
@@ -93,5 +97,55 @@ describe('MissionsService', () => {
         const stored = await Mission.findByPk(mission.id, { paranoid: false });
         expect(stored?.deletedAt).toBeInstanceOf(Date);
         expect(stored?.title).toBe(mission.title);
+    });
+
+    it('caches all missions of one author, paginates them, and invalidates after writes', async () => {
+        const module = getTestingModule();
+        const redis = module.get<Redis>(getRedisConnectionToken());
+        const author = await userHelper.createUserSpec();
+        const other = await userHelper.createUserSpec();
+        const key = `missions:owner:v2:${author.id}`;
+        const otherKey = `missions:owner:v2:${other.id}`;
+        const helper = new MissionSpecHelper();
+        try {
+            await service.findOwnedPage(author.id, 1, 1);
+            await service.findOwnedPage(other.id, 1, 1);
+            const first = await helper.createMissionSpec({ authorId: author.id });
+            expect(await redis.get(key)).toBeNull();
+            const second = await helper.createMissionSpec({ authorId: author.id });
+            expect(await service.findOwnedPage(author.id, 1, 1)).toMatchObject({ rows: [{ id: second.id }], count: 2 });
+            expect(await redis.ttl(key)).toBeGreaterThan(86_390);
+            expect(await redis.ttl(key)).toBeLessThanOrEqual(86_400);
+            const findAll = vi.spyOn(Mission, 'findAll');
+            try {
+                expect(await service.findOwnedPage(author.id, 2, 1)).toMatchObject({ rows: [{ id: first.id }], count: 2 });
+                expect(findAll).not.toHaveBeenCalled();
+            } finally {
+                findAll.mockRestore();
+            }
+
+            await service.update(first.id, { title: 'Mission modifiée' }, author.id);
+            expect(await redis.get(key)).toBeNull();
+            expect(await service.findOwnedPage(author.id, 2, 1)).toMatchObject({ rows: [{ title: 'Mission modifiée' }] });
+            await service.updateStatus(second.id, 'COMPLETED', author.id);
+            expect(await redis.get(key)).toBeNull();
+            expect(await service.findOwnedPage(author.id, 1, 1)).toMatchObject({ rows: [{ status: 'COMPLETED' }] });
+            await service.delete(second.id, author.id);
+            expect(await redis.get(key)).toBeNull();
+            expect(await redis.get(otherKey)).toBe('[]');
+
+            const get = vi.spyOn(redis, 'get').mockRejectedValueOnce(new Error('Redis indisponible'));
+            try {
+                expect(await service.findOwnedPage(author.id, 1, 1)).toMatchObject({ rows: [{ id: first.id }], count: 1 });
+            } finally {
+                get.mockRestore();
+            }
+        } finally {
+            await redis.del(key, otherKey);
+            await Mission.destroy({ where: { authorId: author.id }, force: true });
+            const users = module.get(UsersService);
+            await users.delete(author.id);
+            await users.delete(other.id);
+        }
     });
 });

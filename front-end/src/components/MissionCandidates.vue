@@ -10,6 +10,7 @@ import type { ApplicationStatus } from "../missionApplications";
 import { Routes } from "../router";
 import { useSessionStore } from "../stores/session";
 import PublicStudentAvatar from "./PublicStudentAvatar.vue";
+import ReviewForm from "./ReviewForm.vue";
 
 type Candidate = {
   id: string;
@@ -31,7 +32,8 @@ function hasDecision(status: ApplicationStatus) {
   return status === "ACCEPTED" || status === "REJECTED";
 }
 
-const props = defineProps<{ missionId: number }>();
+const props = defineProps<{ missionId: number; reviewedUserIds: number[] }>();
+const emit = defineEmits<{ reviewClosed: []; decisionChanged: [] }>();
 const sessionStore = useSessionStore();
 const router = useRouter();
 const toast = useToast();
@@ -103,6 +105,7 @@ async function decide(candidate: Candidate, status: Decision) {
     if (!response.ok) throw new Error();
     const updated: { status: ApplicationStatus } = await response.json();
     candidate.status = updated.status;
+    emit("decisionChanged");
     toast.add({
       severity: "success",
       summary: confirmations[status],
@@ -146,8 +149,6 @@ async function decide(candidate: Candidate, status: Decision) {
             :is="candidate.hasPublicProfile ? 'a' : 'button'"
             v-bind="candidate.hasPublicProfile ? {
               href: router.resolve({ name: Routes.PUBLIC_STUDENT.name, params: { id: candidate.userId } }).href,
-              target: '_blank',
-              rel: 'noopener',
             } : { type: 'button', 'aria-haspopup': 'dialog' }"
             class="flex min-w-0 cursor-pointer items-center gap-3 rounded-md text-left text-violet-800 hover:bg-violet-50 focus-visible:outline-2 focus-visible:outline-offset-2"
             @click="!candidate.hasPublicProfile && openCandidate(candidate)"
@@ -161,11 +162,16 @@ async function decide(candidate: Candidate, status: Decision) {
               <span class="wrap-anywhere text-sm font-semibold">{{ candidate.candidateName || "Nom indisponible" }}</span>
               <span class="text-sm text-slate-600">Le {{ dateFormat.format(new Date(candidate.createdAt)) }}</span>
               <span class="text-sm">
-                Voir le profil <span v-if="candidate.hasPublicProfile" class="sr-only">(nouvel onglet)</span>
+                Voir le profil
               </span>
             </span>
           </component>
           <div class="grid justify-items-end gap-2">
+            <ReviewForm
+              v-if="candidate.status === 'ACCEPTED' && reviewedUserIds.includes(Number(candidate.userId))"
+              :mission-id="missionId" :reviewed-user-id="Number(candidate.userId)"
+              :recipient-name="candidate.candidateName" @saved="emit('reviewClosed')" @unavailable="emit('reviewClosed')"
+            />
             <div v-if="candidate.status === 'PENDING'" class="flex flex-wrap gap-2">
               <Button
                 label="Accepter" size="small" severity="success"

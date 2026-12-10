@@ -82,6 +82,7 @@ describe('Public student profiles (HTTP)', () => {
                 missions: [{
                     id: ownedMission.id, title: ownedMission.title, description: ownedMission.description,
                     location: ownedMission.location, datetime: ownedMission.datetime.toISOString(), price: ownedMission.price,
+                    categoryId: null,
                 }],
                 totalRecords: 1,
                 pageSize: 12,

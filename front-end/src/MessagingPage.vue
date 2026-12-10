@@ -10,14 +10,20 @@ import Message from "primevue/message";
 import messagingMascot from "./assets/Mascotte-taupe-messagerie-mobile.png";
 import MessageComposer from "./components/MessageComposer.vue";
 import MissionSchedule from "./components/MissionSchedule.vue";
+import MissionCategoryLabel from "./components/MissionCategoryLabel.vue";
 import PageHeader from "./components/PageHeader.vue";
 import PublicStudentAvatar from "./components/PublicStudentAvatar.vue";
-import { locationMapUrl, useMessagingSocket, type ChatMessage, type Conversation, type ReadReceipt, type SharedLocation } from "./messaging";
+import { locationMapUrl, useMessagingSocket, type ChatMessage, type SharedLocation } from "./messaging";
 import { Routes } from "./router";
+import { useMessagingCache } from "./stores/messagingCache";
+import { useSessionStore } from "./stores/session";
+import { storeToRefs } from "pinia";
 
 const route = useRoute();
 const { socket, connected, connectionError, connect, request } = useMessagingSocket();
-const conversations = ref<Conversation[]>();
+const cache = useMessagingCache();
+const sessionStore = useSessionStore();
+const { conversations, userId, listError } = storeToRefs(cache);
 const nameSearch = ref("");
 function searchableName(value: string) {
   return value.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase("fr");
@@ -26,7 +32,6 @@ const matchingConversations = computed(() => {
   const query = searchableName(nameSearch.value.trim());
   return conversations.value?.filter(({ recipientName }) => searchableName(recipientName || "Utilisateur").includes(query)) ?? [];
 });
-const userId = ref("");
 const selection = computed(() => typeof route.query.conversation === "string" ? route.query.conversation : "");
 const current = computed(() => conversations.value?.find(({ id }) => id === selection.value));
 const viewingProfile = computed(() => route.query.profil === "1" && !!current.value?.recipientId);
@@ -46,7 +51,8 @@ const missionLink = computed(() => {
     query: { conversation: conversation.id },
   };
 });
-const history = ref<ChatMessage[]>([]);
+const emptyHistory: ChatMessage[] = [];
+const history = computed(() => cache.histories.get(selection.value)?.messages ?? emptyHistory);
 const expandedDates = ref(new Set<string>());
 const draft = ref("");
 const photo = ref<Blob | null>(null);
@@ -54,14 +60,12 @@ const sharedLocation = ref<SharedLocation | null>(null);
 const photoPreview = ref<string | null>(null);
 const loading = ref(false);
 const sending = ref(false);
-const hasOlder = ref(false);
-const listError = ref("");
+const hasOlder = computed(() => cache.histories.get(selection.value)?.hasOlder ?? false);
 const historyError = ref("");
+const failedHistoryCursor = ref<string>();
 const sendError = ref("");
 const transcript = ref<HTMLElement>();
-const readByMe = ref(new Map<string, string>());
-const readByRecipient = ref(new Map<string, string>());
-const pendingReads = new Set<string>();
+const pendingReads = new Map<string, symbol>();
 const recipientWriting = ref(false);
 const writingIdleMs = 1800;
 const writingExpiryMs = 5000;
@@ -70,7 +74,7 @@ let lastWritingSignal = 0;
 let writingIdleTimer: ReturnType<typeof setTimeout> | undefined;
 let writingExpiryTimer: ReturnType<typeof setTimeout> | undefined;
 const pageSize = 50;
-let listVersion = 0;
+const olderMessagesThreshold = 160;
 let historyVersion = 0;
 const date = new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium", timeStyle: "short" });
 const euro = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR" });
@@ -93,15 +97,9 @@ function clickMessage(event: MouseEvent, id: string) {
   toggleDate(id);
 }
 
-function advanceRead(reads: Map<string, string>, conversationId: string, messageId: string | null) {
-  if (messageId && compareIds(messageId, reads.get(conversationId) ?? "0") > 0) {
-    reads.set(conversationId, messageId);
-  }
-}
-
 const lastSeenMessageId = computed(() => {
   const newestMessage = history.value[history.value.length - 1];
-  if (newestMessage?.senderId === userId.value) return readByRecipient.value.get(selection.value);
+  if (newestMessage?.senderId === userId.value) return current.value?.recipientLastReadMessageId;
 });
 
 async function markVisibleMessagesRead() {
@@ -112,7 +110,7 @@ async function markVisibleMessagesRead() {
   const bounds = panel.getBoundingClientRect();
   const top = Math.max(bounds.top, 0);
   const bottom = Math.min(bounds.bottom, window.innerHeight);
-  const previous = readByMe.value.get(conversation.id) ?? "0";
+  const previous = conversation.lastReadMessageId ?? "0";
   let latest = previous;
   for (const element of panel.querySelectorAll<HTMLElement>("[data-incoming-id]")) {
     const id = element.dataset.incomingId;
@@ -122,70 +120,87 @@ async function markVisibleMessagesRead() {
     if (visible >= Math.min(rect.height, bottom - top) / 2 && visible > 0) latest = id;
   }
   if (latest === previous) return;
-  pendingReads.add(conversation.id);
+  const pending = Symbol();
+  const session = sessionStore.session;
+  pendingReads.set(conversation.id, pending);
   let saved = false;
   try {
     await request("message:read", { conversationId: conversation.id, messageId: latest });
-    advanceRead(readByMe.value, conversation.id, latest);
+    if (sessionStore.session !== session) return;
+    cache.receiveRead({ conversationId: conversation.id, messageId: latest, userId: userId.value });
     saved = true;
   } catch {
     // The next scroll, focus or update can retry an unconfirmed read.
   } finally {
-    pendingReads.delete(conversation.id);
+    if (pendingReads.get(conversation.id) === pending) pendingReads.delete(conversation.id);
     if (saved && current.value?.id === conversation.id) void markVisibleMessagesRead();
   }
 }
 
-function merge(messages: ChatMessage[], position: "latest" | "earlier" | "keep" = "keep") {
+watch([history, selection], ([messages, id], [previous, previousId]) => {
   const panel = transcript.value;
   const height = panel?.scrollHeight ?? 0;
   const nearBottom = !panel || height - panel.scrollTop - panel.clientHeight < 80;
-  const byId = new Map(history.value.map((message) => [message.id, message]));
-  for (const message of messages) {
-    if (message.conversationId === selection.value) byId.set(message.id, message);
-  }
-  history.value = [...byId.values()].sort((a, b) => compareIds(a.id, b.id));
+  const earlier = id === previousId && messages[0] && previous[0]
+    && compareIds(messages[0].id, previous[0].id) < 0;
+  const anchor = earlier && previous[0]
+    ? panel?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(previous[0].id)}"]`)
+    : undefined;
+  const anchorTop = anchor?.getBoundingClientRect().top;
   void nextTick(() => {
-    if (!panel || transcript.value !== panel) return;
-    if (position === "earlier") panel.scrollTop += panel.scrollHeight - height;
-    else if (position === "latest" || nearBottom) panel.scrollTop = panel.scrollHeight;
+    const currentPanel = transcript.value;
+    if (!currentPanel || id !== selection.value) return;
+    if (earlier && currentPanel === panel && anchor && anchorTop !== undefined) {
+      currentPanel.scrollTop += anchor.getBoundingClientRect().top - anchorTop;
+    }
+    else if (!previous.length || id !== previousId || nearBottom) currentPanel.scrollTop = currentPanel.scrollHeight;
     void markVisibleMessagesRead();
   });
-}
+});
+watch(transcript, (panel) => {
+  if (!panel) return;
+  panel.scrollTop = panel.scrollHeight;
+  void markVisibleMessagesRead();
+}, { flush: "post" });
 
-async function loadList() {
-  const version = ++listVersion;
-  listError.value = "";
-  try {
-    const result = await request("conversation:list", {});
-    if (version !== listVersion) return;
-    userId.value = result.userId;
-    for (const conversation of result.conversations) {
-      advanceRead(readByMe.value, conversation.id, conversation.lastReadMessageId);
-      advanceRead(readByRecipient.value, conversation.id, conversation.recipientLastReadMessageId);
-    }
-    conversations.value = result.conversations;
-  } catch {
-    if (version === listVersion) listError.value = "Impossible de charger les conversations.";
-  }
+function loadList() {
+  return cache.refreshList(() => request("conversation:list", {}));
 }
 
 async function loadHistory(beforeId?: string) {
   const conversationId = current.value?.id;
-  if (!connected.value || !conversationId) return;
+  if (!connected.value || !conversationId || (beforeId && loading.value)) return;
   const version = ++historyVersion;
   loading.value = true;
   historyError.value = "";
+  failedHistoryCursor.value = undefined;
   try {
     const { messages } = await request("message:history", { conversationId, beforeId, limit: pageSize });
-    if (version !== historyVersion) return;
-    merge(messages, beforeId ? "earlier" : "latest");
-    hasOlder.value = messages.length === pageSize;
+    if (version !== historyVersion || selection.value !== conversationId) return;
+    cache.storeHistory(conversationId, messages, pageSize, beforeId);
   } catch {
-    if (version === historyVersion) historyError.value = "Impossible de charger les messages.";
+    if (version === historyVersion) {
+      failedHistoryCursor.value = beforeId;
+      historyError.value = beforeId
+        ? "Impossible de charger les messages précédents."
+        : "Impossible de charger les messages.";
+    }
   } finally {
     if (version === historyVersion) loading.value = false;
   }
+}
+
+function loadOlderMessages() {
+  const oldest = history.value[0];
+  if (hasOlder.value && oldest) void loadHistory(oldest.id);
+}
+
+function onTranscriptScroll() {
+  void markVisibleMessagesRead();
+  const panel = transcript.value;
+  if (!panel || viewingProfile.value || historyError.value
+    || panel.scrollHeight <= panel.clientHeight || panel.scrollTop > olderMessagesThreshold) return;
+  loadOlderMessages();
 }
 
 async function send() {
@@ -193,26 +208,30 @@ async function send() {
   const content = draft.value.trim();
   const attachment = photo.value;
   const location = sharedLocation.value;
+  const session = sessionStore.session;
   if (!conversationId || (!content && !attachment && !location) || sending.value || !connected.value) return;
   stopWriting();
   sending.value = true;
   sendError.value = "";
   try {
+    const bytes = await attachment?.arrayBuffer();
+    if (sessionStore.session !== session) return;
     const { message } = await request("message:send", {
-      conversationId, content: content || undefined, photo: await attachment?.arrayBuffer(), location: location ?? undefined,
+      conversationId, content: content || undefined, photo: bytes, location: location ?? undefined,
     });
-    merge([message], "latest");
+    if (sessionStore.session !== session) return;
+    cache.receiveMessage(message);
     if (selection.value === conversationId && draft.value.trim() === content) draft.value = "";
     if (selection.value === conversationId && photo.value === attachment) photo.value = null;
     if (selection.value === conversationId && sharedLocation.value === location) sharedLocation.value = null;
   } catch (error) {
-    if (selection.value !== conversationId) return;
+    if (selection.value !== conversationId || sessionStore.session !== session) return;
     const code = error instanceof Error ? error.message : "";
     if (code === "INVALID_PHOTO") sendError.value = "Cette photo doit être au format JPEG, PNG ou WebP.";
     else if (code === "PHOTO_UPLOAD_FAILED") sendError.value = "Impossible d’envoyer la photo. Réessaie.";
     else sendError.value = "L’envoi n’a pas pu être confirmé. Vérifie la conversation avant de réessayer.";
   } finally {
-    sending.value = false;
+    if (sessionStore.session === session) sending.value = false;
   }
 }
 
@@ -246,32 +265,32 @@ watch(draft, (value) => {
   writingIdleTimer = setTimeout(stopWriting, writingIdleMs);
 }, { flush: "sync" });
 
-watch(selection, () => {
+watch([selection, () => sessionStore.session], () => {
   stopWriting();
   clearRecipientWriting();
   historyVersion++;
-  history.value = [];
   expandedDates.value.clear();
   draft.value = "";
   photo.value = null;
   sharedLocation.value = null;
   photoPreview.value = null;
-  hasOlder.value = false;
   loading.value = false;
   sendError.value = "";
   historyError.value = "";
+  failedHistoryCursor.value = undefined;
 }, { flush: "sync" });
-watch([() => current.value?.id, connected], ([id, online], [, wasOnline]) => {
-  if (!id || !online) return;
-  if (!wasOnline) {
-    history.value = [];
-    hasOlder.value = false;
-  }
-  void loadHistory();
+watch([() => current.value?.id, connected], ([id, online]) => {
+  if (id && online) void loadHistory();
 });
+watch(() => sessionStore.session, (session) => {
+  pendingReads.clear();
+  sending.value = false;
+  if (session) connect();
+}, { flush: "sync" });
 watch(connected, (online) => {
-  if (online) void loadList();
-  else {
+  if (online) {
+    if (!cache.isFresh()) void loadList();
+  } else {
     stopWriting();
     clearRecipientWriting();
   }
@@ -279,13 +298,8 @@ watch(connected, (online) => {
 watch(viewingProfile, (visible) => {
   if (!visible) void markVisibleMessagesRead();
 }, { flush: "post" });
-socket.on("conversation:new", () => void loadList());
 socket.on("message:new", (message: ChatMessage) => {
-  if (message.conversationId === selection.value) {
-    if (message.senderId === current.value?.recipientId) clearRecipientWriting();
-    merge([message]);
-  }
-  void loadList();
+  if (message.conversationId === selection.value && message.senderId === current.value?.recipientId) clearRecipientWriting();
 });
 socket.on("writing", (event: { conversationId: string; userId: string; writing: boolean }) => {
   if (event.conversationId !== current.value?.id || event.userId !== current.value.recipientId) return;
@@ -295,16 +309,6 @@ socket.on("writing", (event: { conversationId: string; userId: string; writing: 
     writingExpiryTimer = setTimeout(clearRecipientWriting, writingExpiryMs);
   }
 });
-socket.on("message:read", (receipt: ReadReceipt) => {
-  const conversation = conversations.value?.find(({ id }) => id === receipt.conversationId);
-  if (!conversation) return;
-  if (receipt.userId === userId.value) {
-    advanceRead(readByMe.value, receipt.conversationId, receipt.messageId);
-    void loadList();
-  } else if (receipt.userId === conversation.recipientId) {
-    advanceRead(readByRecipient.value, receipt.conversationId, receipt.messageId);
-  }
-});
 onMounted(() => {
   connect();
   window.addEventListener("scroll", markVisibleMessagesRead, { passive: true });
@@ -312,6 +316,7 @@ onMounted(() => {
   document.addEventListener("visibilitychange", markVisibleMessagesRead);
 });
 onBeforeUnmount(() => {
+  historyVersion++;
   stopWriting();
   clearRecipientWriting();
   window.removeEventListener("scroll", markVisibleMessagesRead);
@@ -341,7 +346,7 @@ onBeforeUnmount(() => {
         <template #icon><PhArrowsClockwise class="size-4 shrink-0" aria-hidden="true" /></template>
       </Button>
     </div>
-    <p v-else-if="!connected" role="status" class="text-sm text-slate-600">Connexion à la messagerie…</p>
+    <p v-else-if="!connected && !conversations" role="status" class="text-sm text-slate-600">Connexion à la messagerie…</p>
     <p v-else-if="!conversations" role="status" class="text-sm text-slate-600">Chargement des conversations…</p>
     <p v-if="conversations?.length === 0" class="rounded-2xl border border-slate-200 bg-white p-5 text-slate-700">
       Tu n’as encore aucune conversation.
@@ -373,6 +378,13 @@ onBeforeUnmount(() => {
             <span class="grid min-w-0 gap-1 wrap-anywhere">
               <span class="font-semibold">{{ conversation.recipientName || "Utilisateur" }}</span>
               <span class="text-sm text-slate-600">{{ conversation.missionTitle }}</span>
+              <MissionCategoryLabel :category-id="conversation.missionCategoryId" />
+              <span v-if="conversation.lastMessage" class="truncate text-sm text-slate-600">
+                {{ typeof conversation.lastMessage.content === "string" ? conversation.lastMessage.content
+                  : conversation.lastMessage.content.text || ("type" in conversation.lastMessage.content
+                    ? conversation.lastMessage.content.type === "photo" ? "Photo" : "Position partagée"
+                    : "Mission partagée") }}
+              </span>
             </span>
             <template v-if="conversation.unreadCount > 0">
               <Badge :value="conversation.unreadCount > 99 ? '99+' : conversation.unreadCount" severity="danger" class="ml-auto shrink-0" aria-hidden="true" />
@@ -401,19 +413,23 @@ onBeforeUnmount(() => {
               :class="{ 'ml-14': recipientProfileLink }"
             >{{ current.missionTitle }}</RouterLink>
             <p v-else class="text-sm text-slate-600" :class="{ 'ml-14': recipientProfileLink }">{{ current.missionTitle }}</p>
+            <div class="mt-1" :class="{ 'ml-14': recipientProfileLink }">
+              <MissionCategoryLabel :category-id="current.missionCategoryId" />
+            </div>
           </div>
         </header>
-        <div ref="transcript" class="grid min-h-0 content-start gap-3 overflow-y-auto overscroll-contain p-4" @scroll.passive="markVisibleMessagesRead">
+        <div ref="transcript" class="grid min-h-0 content-start gap-3 overflow-y-auto overscroll-contain p-4" @scroll.passive="onTranscriptScroll">
           <Button
-            v-if="hasOlder && history[0]" label="Messages précédents" size="small" text
+            v-if="hasOlder && history[0] && !historyError"
+            :label="loading ? 'Chargement des messages précédents…' : 'Messages précédents'" size="small" text
             class="justify-self-center" :disabled="loading || !connected"
-            @click="loadHistory(history[0].id)"
+            @click="loadOlderMessages"
           >
             <template #icon><PhCaretUp class="size-4 shrink-0" aria-hidden="true" /></template>
           </Button>
           <div v-if="historyError" class="grid justify-items-start gap-2">
             <Message severity="error">{{ historyError }}</Message>
-            <Button label="Réessayer" size="small" text @click="loadHistory()">
+            <Button label="Réessayer" size="small" text :disabled="!connected" @click="loadHistory(failedHistoryCursor)">
               <template #icon><PhArrowsClockwise class="size-4 shrink-0" aria-hidden="true" /></template>
             </Button>
           </div>
@@ -421,6 +437,7 @@ onBeforeUnmount(() => {
           <ol class="grid gap-3" aria-live="polite">
             <li
               v-for="(message, index) in history" :key="message.id"
+              :data-message-id="message.id"
               :data-incoming-id="message.senderId === current.recipientId ? message.id : undefined"
               class="grid min-w-0 max-w-[95%] grid-cols-[1.5rem_minmax(0,1fr)] items-end gap-x-2 gap-y-1 text-sm"
               :class="message.senderId === userId ? 'justify-self-end' : 'justify-self-start'"
@@ -455,13 +472,13 @@ onBeforeUnmount(() => {
                 </template>
                 <template v-else-if="'type' in message.content && message.content.type === 'location'">
                   <a
-                    :href="locationMapUrl(message.content)" target="_blank" rel="noopener noreferrer"
+                    :href="locationMapUrl(message.content)" rel="noreferrer"
                     class="flex items-center gap-3 rounded-xl border border-violet-200 bg-white p-3 hover:bg-violet-50 focus-visible:outline-2 focus-visible:outline-violet-500"
                   >
                     <PhMapPin class="size-6 shrink-0 text-violet-800" aria-hidden="true" />
                     <span class="grid gap-1">
                       <strong>Position partagée</strong>
-                      <span class="text-xs text-violet-800">Ouvrir dans Google Maps <span class="sr-only">(nouvel onglet)</span></span>
+                      <span class="text-xs text-violet-800">Ouvrir dans Google Maps</span>
                     </span>
                   </a>
                   <p v-if="message.content.text" class="whitespace-pre-wrap wrap-anywhere">{{ message.content.text }}</p>
@@ -473,12 +490,14 @@ onBeforeUnmount(() => {
                   >
                     <p class="inline-flex items-center gap-2 text-sm text-violet-800"><PhBriefcase class="size-4 shrink-0" aria-hidden="true" /> Mission partagée</p>
                     <h3 class="wrap-anywhere font-bold">{{ current.missionTitle }}</h3>
+                    <MissionCategoryLabel :category-id="current.missionCategoryId" />
                     <MissionSchedule :location="current.missionLocation" :datetime="current.missionDatetime" />
                     <span class="w-fit rounded-full border border-emerald-200 bg-emerald-100 px-2.5 py-0.5 text-sm font-semibold text-emerald-900">{{ euro.format(Number(current.missionPrice)) }}</span>
                     <span class="inline-flex items-center gap-2 font-semibold text-violet-800">Voir la mission <PhArrowRight class="size-4 shrink-0" aria-hidden="true" /></span>
                   </RouterLink>
                   <article v-else class="grid gap-1 rounded-xl border border-violet-200 bg-white p-3">
                     <h3 class="wrap-anywhere font-bold">{{ current.missionTitle }}</h3>
+                    <MissionCategoryLabel :category-id="current.missionCategoryId" />
                     <p class="text-slate-600">Cette mission a été retirée.</p>
                   </article>
                   <p v-if="message.content.text" class="whitespace-pre-wrap wrap-anywhere">{{ message.content.text }}</p>

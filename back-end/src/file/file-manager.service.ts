@@ -17,11 +17,14 @@ export class FileManagerService {
         '.png': ['image/png'],
     };
 
-    async verifyFileFormat(file: Express.Multer.File): Promise<string> {
+    async verifyFileFormat(
+        file: Express.Multer.File,
+        allowedTypes: Readonly<Record<string, readonly string[]>> = this.ALLOWED_TYPES,
+    ): Promise<string> {
         // 3. Extension autorisée
         const extension = extname(file.originalname).toLowerCase();
 
-        const allowedMimes = this.ALLOWED_TYPES[extension];
+        const allowedMimes = allowedTypes[extension];
 
         if (!allowedMimes) {
             throw new BadRequestException('Extension non autorisée');

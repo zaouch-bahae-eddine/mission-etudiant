@@ -5,13 +5,15 @@ import { useRouter } from "vue-router";
 import Button from "primevue/button";
 import Dialog from "primevue/dialog";
 import Message from "primevue/message";
+import Select from "primevue/select";
 import Textarea from "primevue/textarea";
 import { useToast } from "primevue/usetoast";
 import { useMessagingSocket } from "../messaging";
 import { Routes } from "../router";
 import { useSessionStore } from "../stores/session";
+import MissionCategoryLabel from "./MissionCategoryLabel.vue";
 
-type MissionOption = { id: number; title: string };
+type MissionOption = { id: number; title: string; categoryId?: number | null };
 const props = defineProps<{
   mission?: MissionOption;
   recipientId: string | number;
@@ -114,16 +116,24 @@ async function submit() {
     <form class="grid gap-3" @submit.prevent="submit">
       <p v-if="recipientName" class="text-sm text-slate-600">À {{ recipientName }}</p>
       <p v-if="mission" class="break-words font-semibold">{{ mission.title }}</p>
+      <MissionCategoryLabel v-if="mission" :category-id="mission.categoryId" />
       <template v-else>
         <Message v-if="missionError" severity="error">{{ missionError }}</Message>
         <p v-else-if="!options" role="status">Chargement de tes missions…</p>
         <p v-else-if="!options.length">Tu dois d’abord publier une mission.</p>
         <template v-else>
           <label :for="`${formId}-mission`" class="text-sm font-semibold">Mission à partager</label>
-          <select :id="`${formId}-mission`" v-model="missionId" class="rounded-lg border border-slate-300 p-2" :disabled="sending">
-            <option :value="undefined" disabled>Choisis une mission</option>
-            <option v-for="option in options" :key="option.id" :value="option.id">{{ option.title }}</option>
-          </select>
+          <Select
+            :input-id="`${formId}-mission`" v-model="missionId" :options="options"
+            option-label="title" option-value="id" placeholder="Choisis une mission" :disabled="sending"
+          >
+            <template #option="{ option }">
+              <span class="grid gap-1">
+                <span>{{ option.title }}</span>
+                <MissionCategoryLabel :category-id="option.categoryId" />
+              </span>
+            </template>
+          </Select>
           <div v-if="page > 1 || nextPage" class="flex gap-2">
             <Button label="Précédentes" size="small" text :disabled="page === 1 || sending" @click="page--">
               <template #icon><PhCaretLeft class="size-4 shrink-0" aria-hidden="true" /></template>

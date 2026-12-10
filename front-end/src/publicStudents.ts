@@ -1,4 +1,5 @@
 import type { AvailabilitySlot } from "./availability";
+import type { ReviewResponse } from "./reviews";
 
 export type StudentPreview = {
   id: number;
@@ -21,6 +22,7 @@ export type PublicStudent = StudentPreview & {
   verified: boolean;
   skills: { id: number; name: string }[];
   availability: AvailabilitySlot[];
+  reviews?: ReviewResponse[];
 };
 
 export type StudentDirectory = { students: StudentPreview[]; totalRecords: number; pageSize: number };

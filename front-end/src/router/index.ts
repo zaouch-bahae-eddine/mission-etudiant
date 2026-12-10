@@ -35,14 +35,14 @@ const router = createRouter({
     {
       path: "/espace",
       component: () => import("../AccountLayout.vue"),
-      redirect: { name: Routes.PROFILE.name },
+      redirect: { name: Routes.MISSIONS.name },
       meta: { requiresSession: true },
       children: [
         { ...Routes.PUBLIC_STUDENT, meta: { requiresSession: false }, component: () => import("../PublicStudentPage.vue") },
         { ...Routes.PROFILE, component: () => import("../ProfilePage.vue") },
         { ...Routes.AVAILABILITY, component: () => import("../AvailabilityPage.vue") },
         { ...Routes.MISSIONS, component: () => import("../AccountWorkspacePage.vue"), props: { workspace: "feed" } },
-        { ...Routes.MISSION_DETAILS, component: () => import("../AccountWorkspacePage.vue"), props: { workspace: "detail" } },
+        { ...Routes.MISSION_DETAILS, component: () => import("../MissionDetailsPage.vue") },
         { ...Routes.MY_MISSIONS, component: () => import("../AccountWorkspacePage.vue"), props: { workspace: "myMissions" } },
         { ...Routes.APPLICATIONS, component: () => import("../AccountWorkspacePage.vue"), props: { workspace: "applications" } },
         { ...Routes.MESSAGES, component: () => import("../MessagingPage.vue") },
@@ -58,7 +58,9 @@ const router = createRouter({
 });
 
 router.beforeEach((to) => {
-  if (to.meta.requiresSession && !useSessionStore().session) {
+  const { session } = useSessionStore();
+  if (to.name === Routes.HOME.name && session) return { name: Routes.MISSIONS.name, replace: true };
+  if (to.meta.requiresSession && !session) {
     if (to.name === Routes.MISSION_DETAILS.name) {
       return { name: Routes.LOGIN.name, query: { redirect: Routes.MISSION_DETAILS.name, mission: to.params.id } };
     }

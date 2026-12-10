@@ -12,6 +12,7 @@ import { type Transaction } from 'sequelize';
 import { type UserDto } from './dto/user.dto.js';
 import { FileManagerService } from '../file/file-manager.service.js';
 import { s3ManagerService } from '../s3/s3-manager.service.js';
+import { ConversationCacheService } from '../messaging/conversation-cache.service.js';
 
 const avatarBucket = 'AWS_AVATAR_BUCKET';
 const avatarUrlExpiration = 24 * 60 * 60;
@@ -27,6 +28,7 @@ export class UsersService {
         @InjectConnection() private readonly sequelize: Sequelize,
         private readonly storage: s3ManagerService,
         private readonly files: FileManagerService,
+        private readonly conversationCache: ConversationCacheService,
     ) {}
 
     async findAll(paginationfilter: PaginationFilterDto): Promise<User[]> {
@@ -73,6 +75,9 @@ export class UsersService {
         });
         if (affectedRows === 0) {
             return null;
+        }
+        if (user.firstName !== undefined || user.lastName !== undefined || user.avatarKey !== undefined) {
+            await this.conversationCache.invalidateForUser(userId);
         }
         return this.findOne(userId);
     }
@@ -126,17 +131,19 @@ export class UsersService {
         await this.cleanAvatar(await this.setAvatarKey(id, null));
     }
 
-    private setAvatarKey(
+    private async setAvatarKey(
         id: number,
         key: string | null,
     ): Promise<string | null> {
-        return this.sequelize.transaction(async (transaction) => {
+        const previousKey = await this.sequelize.transaction(async (transaction) => {
             const user = await this.findForUpdate(id, transaction);
             if (!user) throw new NotFoundException('Utilisateur introuvable');
             const previousKey = user.avatarKey;
             await user.update({ avatarKey: key }, { transaction });
             return previousKey;
         });
+        await this.conversationCache.invalidateForUser(id);
+        return previousKey;
     }
 
     private findForUpdate(id: number, transaction: Transaction) {

@@ -12,6 +12,8 @@ import { ConversationsRepository } from './conversations.repository.js';
 import { Message } from './message.model.js';
 import { MessagingGateway } from './messaging.gateway.js';
 import { MessagesRepository } from './messages.repository.js';
+import { ConversationCacheModule } from './conversation-cache.module.js';
+import { MessagingService } from './messaging.service.js';
 
 @Module({
     imports: [
@@ -19,12 +21,14 @@ import { MessagesRepository } from './messages.repository.js';
         AuthModule,
         UsersModule,
         S3Module,
+        ConversationCacheModule,
     ],
     providers: [
         ConversationsRepository,
         ConversationParticipantsRepository,
         MessagesRepository,
         MessagingGateway,
+        MessagingService,
     ],
     exports: [ConversationsRepository, ConversationParticipantsRepository, MessagesRepository],
 })

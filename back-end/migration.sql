@@ -17,6 +17,51 @@ CREATE TABLE
         updated_at TIMESTAMPTZ DEFAULT NOW ()
     );
 
+CREATE TYPE mission_status AS ENUM (
+    'OPEN',
+    'ASSIGNED',
+    'IN_PROGRESS',
+    'COMPLETED',
+    'CANCELLED'
+);
+
+-- Categories --
+CREATE TABLE
+    mission_categories (
+        id SERIAL PRIMARY KEY,
+        name VARCHAR(50) NOT NULL,
+        CONSTRAINT unique_mission_category_name UNIQUE (name)
+    );
+
+INSERT INTO
+    mission_categories (name)
+VALUES
+    ('Bricolage et petits travaux'),
+    ('Jardinage'),
+    ('Déménagement et manutention'),
+    ('Ménage et entretien'),
+    ('Garde d''enfants'),
+    ('Garde d''animaux'),
+    ('Soutien scolaire et cours particuliers'),
+    ('Informatique et numérique'),
+    ('Livraison et courses'),
+    ('Aide administrative'),
+    ('Aide à la personne'),
+    ('Restauration et hôtellerie'),
+    ('Événementiel et animation'),
+    ('Vente et commerce'),
+    ('Photographie et vidéo'),
+    ('Graphisme et création'),
+    ('Communication et réseaux sociaux'),
+    ('Rédaction et traduction'),
+    ('Transport et accompagnement'),
+    ('Montage de meubles'),
+    ('Couture et retouches'),
+    ('Sport et loisirs'),
+    ('Distribution et promotion'),
+    ('Logistique et inventaire'),
+    ('Autres services') ON CONFLICT (name) DO NOTHING;
+
 CREATE TABLE
     missions (
         id SERIAL PRIMARY KEY,
@@ -26,11 +71,27 @@ CREATE TABLE
         price NUMERIC(10, 2) NOT NULL CHECK (price >= 0),
         location VARCHAR(255) NOT NULL,
         author_id INTEGER NOT NULL REFERENCES users (id) ON DELETE RESTRICT,
+        status mission_status NOT NULL DEFAULT 'OPEN',
+        category_id INTEGER REFERENCES mission_categories (id) ON DELETE SET NULL,
         created_at TIMESTAMPTZ DEFAULT NOW (),
         updated_at TIMESTAMPTZ DEFAULT NOW (),
+        completed_at TIMESTAMPTZ,
         deleted_at TIMESTAMPTZ
     );
 
+-- mission IMAGES --
+CREATE TABLE
+    mission_images (
+        id BIGSERIAL PRIMARY KEY,
+        mission_id INTEGER NOT NULL REFERENCES missions (id) ON DELETE CASCADE,
+        object_key TEXT NOT NULL,
+        position SMALLINT NOT NULL DEFAULT 0,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW ()
+    );
+
+CREATE INDEX idx_mission_images_mission_id ON mission_images (mission_id);
+
+-- profiles --
 CREATE TABLE
     student_profiles (
         user_id INTEGER PRIMARY KEY REFERENCES users (id) ON DELETE CASCADE,
@@ -69,6 +130,9 @@ CREATE TABLE
         PRIMARY KEY (student_id, skill_id)
     );
 
+-- REVIEWS --
+CREATE TYPE review_status AS ENUM ('PENDING', 'PUBLISHED', 'REMOVED');
+
 CREATE TABLE
     reviews (
         id SERIAL PRIMARY KEY,
@@ -76,13 +140,26 @@ CREATE TABLE
         reviewer_id INTEGER NOT NULL REFERENCES users (id),
         reviewed_id INTEGER NOT NULL REFERENCES users (id),
         rating SMALLINT NOT NULL CHECK (rating BETWEEN 1 AND 5),
-        comment TEXT,
-        created_at TIMESTAMPTZ DEFAULT NOW (),
+        comment TEXT CHECK (
+            comment IS NULL
+            OR char_length(comment) <= 2000
+        ),
+        status review_status NOT NULL DEFAULT 'PENDING',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW (),
+        published_at TIMESTAMPTZ NOT NULL,
         CHECK (reviewer_id <> reviewed_id),
-        UNIQUE (mission_id, reviewer_id, reviewed_id)
+        CONSTRAINT unique_mission_reviewer UNIQUE (mission_id, reviewer_id)
     );
 
--- verification status type
+CREATE INDEX idx_reviews_reviewed_id ON reviews (reviewed_id);
+
+CREATE INDEX idx_reviews_publication ON reviews (status, published_at);
+
+CREATE INDEX idx_reviews_mission_id ON reviews (mission_id);
+
+CREATE INDEX idx_reviews_reviewer_id ON reviews (reviewer_id);
+
+-- VERIFICATION COMPTE --
 CREATE TYPE verification_status AS ENUM (
     -- Documents reçus, job à exécuter --
     'PENDING',
@@ -116,7 +193,7 @@ CREATE TABLE
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW ()
     );
 
--- -- student documents -- --
+-- -- USER documents -- --
 -- type of document --
 CREATE TYPE verification_document_type AS ENUM ('IDENTITY_DOCUMENT', 'SCHOOL_CERTIFICATE');
 
@@ -147,42 +224,35 @@ CREATE TABLE
 
 CREATE INDEX idx_mission_applications_user ON mission_applications (user_id);
 
-
 -- MESSAGING --
+CREATE TABLE
+    conversations (
+        id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+        mission_id BIGINT NOT NULL REFERENCES missions (id),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW (),
+        deleted_at TIMESTAMPTZ
+    );
 
-CREATE TABLE conversations (
-    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    mission_id BIGINT NOT NULL REFERENCES missions(id),
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    deleted_at TIMESTAMPTZ
-);
+CREATE TABLE
+    conversation_participants (
+        conversation_id BIGINT NOT NULL REFERENCES conversations (id),
+        user_id BIGINT NOT NULL REFERENCES users (id),
+        last_read_message_id BIGINT,
+        last_read_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW (),
+        deleted_at TIMESTAMPTZ,
+        PRIMARY KEY (conversation_id, user_id)
+    );
 
-CREATE TABLE conversation_participants (
-    conversation_id BIGINT NOT NULL
-        REFERENCES conversations(id),
+CREATE TABLE
+    messages (
+        id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+        conversation_id BIGINT NOT NULL REFERENCES conversations (id),
+        sender_id BIGINT NOT NULL REFERENCES users (id),
+        content TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW (),
+        updated_at TIMESTAMPTZ,
+        deleted_at TIMESTAMPTZ
+    );
 
-    user_id BIGINT NOT NULL
-        REFERENCES users(id),
-
-    last_read_message_id BIGINT,
-    last_read_at TIMESTAMPTZ,
-
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    deleted_at TIMESTAMPTZ,
-
-    PRIMARY KEY (conversation_id, user_id)
-);
-
-CREATE TABLE messages (
-    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    conversation_id BIGINT NOT NULL REFERENCES conversations(id),
-    sender_id BIGINT NOT NULL REFERENCES users(id),
-    content TEXT NOT NULL,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at TIMESTAMPTZ,
-    deleted_at TIMESTAMPTZ
-);
-
-CREATE INDEX idx_messages_history
-ON messages(conversation_id, id DESC);
-
+CREATE INDEX idx_messages_history ON messages (conversation_id, id DESC);
