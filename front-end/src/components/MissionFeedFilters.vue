@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { PhFunnel, PhMagnifyingGlass, PhMapPin } from "@phosphor-icons/vue";
+import { PhFunnel, PhMagnifyingGlass } from "@phosphor-icons/vue";
 import { computed, onMounted, reactive, ref, useId, watch } from "vue";
 import Button from "primevue/button";
 import InputText from "primevue/inputtext";
@@ -7,6 +7,7 @@ import IconField from "primevue/iconfield";
 import InputIcon from "primevue/inputicon";
 import Select from "primevue/select";
 import MultiSelect from "primevue/multiselect";
+import CommuneFields from "./CommuneFields.vue";
 import MissionCategoryLabel from "./MissionCategoryLabel.vue";
 import { loadMissionCategories, missionCategories } from "../missionCategories";
 import { missionSortOptions, type MissionFeedFilters } from "../missionFeedFilters";
@@ -18,7 +19,7 @@ const id = useId();
 const sortOptions = [...missionSortOptions];
 const loadingCategories = ref(false);
 const categoriesError = ref(false);
-const hasFilters = computed(() => !!(draft.q || draft.city || draft.categories.length || draft.sort !== "recent"));
+const hasFilters = computed(() => !!(draft.q || draft.city || draft.postalCode || draft.categories.length || draft.sort !== "recent"));
 
 watch(() => props.filters, (filters) => Object.assign(draft, { ...filters, categories: [...filters.categories] }));
 onMounted(loadCategories);
@@ -36,7 +37,7 @@ async function loadCategories() {
 }
 
 function reset() {
-  Object.assign(draft, { q: "", city: "", sort: "recent", categories: [] });
+  Object.assign(draft, { q: "", city: "", postalCode: "", sort: "recent", categories: [] });
   emit("apply", { ...draft });
 }
 </script>
@@ -48,20 +49,14 @@ function reset() {
     @submit.prevent="emit('apply', { ...draft })"
   >
     <div class="grid gap-4 sm:grid-cols-3">
-      <div class="grid min-w-0 gap-1.5 sm:col-span-2">
+      <div class="grid min-w-0 gap-1.5">
         <label :for="`${id}-keywords`" class="text-sm font-semibold text-slate-800">Mots-clés</label>
         <IconField>
           <InputIcon><PhMagnifyingGlass class="size-4" aria-hidden="true" /></InputIcon>
           <InputText :id="`${id}-keywords`" v-model="draft.q" type="search" maxlength="120" placeholder="Rechercher dans les missions" fluid />
         </IconField>
       </div>
-      <div class="grid min-w-0 gap-1.5">
-        <label :for="`${id}-city`" class="text-sm font-semibold text-slate-800">Ville</label>
-        <IconField>
-          <InputIcon><PhMapPin class="size-4" aria-hidden="true" /></InputIcon>
-          <InputText :id="`${id}-city`" v-model="draft.city" type="search" maxlength="100" placeholder="Ex. Nantes" fluid />
-        </IconField>
-      </div>
+      <CommuneFields v-model:city="draft.city" v-model:postal-code="draft.postalCode" filter-mode />
       <div class="grid min-w-0 gap-1.5 sm:col-span-2">
         <label :for="`${id}-categories`" class="text-sm font-semibold text-slate-800">Catégories</label>
         <MultiSelect

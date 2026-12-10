@@ -1,7 +1,15 @@
+<script lang="ts">
+const feedScrollBySession = new WeakMap<object, {
+  query: string;
+  top: number;
+  anchor?: { id: string; offset: number };
+}>();
+</script>
+
 <script setup lang="ts">
-import { PhArrowsClockwise, PhCheck, PhMagnifyingGlass, PhPaperPlaneRight, PhTrash, PhX } from "@phosphor-icons/vue";
-import { computed, reactive, ref, watch } from "vue";
-import { useRoute, useRouter } from "vue-router";
+import { PhArrowUp, PhArrowsClockwise, PhCheck, PhMagnifyingGlass, PhPaperPlaneRight, PhTrash, PhX } from "@phosphor-icons/vue";
+import { computed, nextTick, reactive, ref, watch } from "vue";
+import { onBeforeRouteLeave, useRoute, useRouter } from "vue-router";
 import Badge from "primevue/badge";
 import Button from "primevue/button";
 import Dialog from "primevue/dialog";
@@ -24,6 +32,7 @@ import MissionCreationForm from "./components/MissionCreationForm.vue";
 import MissionGallery from "./components/MissionGallery.vue";
 import MissionFeedFiltersForm from "./components/MissionFeedFilters.vue";
 import MissionCategoryLabel from "./components/MissionCategoryLabel.vue";
+import MissionCardImage from "./components/MissionCardImage.vue";
 import MissionSchedule from "./components/MissionSchedule.vue";
 import RoutePaginator from "./components/RoutePaginator.vue";
 import ReviewForm from "./components/ReviewForm.vue";
@@ -162,6 +171,29 @@ const requestedPage = computed(() => {
 });
 const page = computed(() => props.workspace === "feed" || props.workspace === "myMissions" ? requestedPage.value : 1);
 const feedFilters = computed(() => readMissionFeedFilters(route.query));
+const feedNavigationQuery = computed(() => ({
+  ...missionFeedFilterQuery(feedFilters.value),
+  page: requestedPage.value > 1 ? requestedPage.value : undefined,
+}));
+const fromFeed = computed(() => route.query.fromFeed === "1");
+const showBackToTop = ref(false);
+const missionList = ref<HTMLUListElement>();
+
+watch(() => props.workspace, (workspace, _, onCleanup) => {
+  if (workspace !== "feed") {
+    showBackToTop.value = false;
+    return;
+  }
+  const update = () => { showBackToTop.value = window.scrollY > 320; };
+  update();
+  window.addEventListener("scroll", update, { passive: true });
+  onCleanup(() => window.removeEventListener("scroll", update));
+}, { immediate: true });
+
+function scrollToTop() {
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  window.scrollTo({ top: 0, behavior: reducedMotion ? "instant" : "smooth" });
+}
 const feedSearch = computed(() => {
   if (props.workspace !== "feed") return "";
   const params = new URLSearchParams({ page: String(page.value) });
@@ -169,6 +201,22 @@ const feedSearch = computed(() => {
     if (value) params.set(key, value);
   }
   return params.toString();
+});
+
+onBeforeRouteLeave((to) => {
+  const session = sessionStore.session;
+  if (session && props.workspace === "feed" && to.name === Routes.MISSION_DETAILS.name
+    && to.query.fromFeed === "1") {
+    const visibleCard = Array.from(missionList.value?.children ?? []).find((card) =>
+      card.getBoundingClientRect().bottom > 0);
+    feedScrollBySession.set(session, {
+      query: feedSearch.value,
+      top: window.scrollY,
+      anchor: visibleCard?.id && visibleCard.getBoundingClientRect().top < window.innerHeight
+        ? { id: visibleCard.id, offset: visibleCard.getBoundingClientRect().top }
+        : undefined,
+    });
+  }
 });
 
 function applyFeedFilters(filters: MissionFeedFilters) {
@@ -223,6 +271,7 @@ watch([() => props.workspace, page, listVersion, focusedMission, feedSearch], as
     return;
   }
   const request = new AbortController();
+  const session = sessionStore.session;
   onCleanup(() => request.abort());
   const apiPath = missionId ? `api/mission/${missionId}`
     : workspace === "applications" ? "api/mission-applications/me"
@@ -242,7 +291,12 @@ watch([() => props.workspace, page, listVersion, focusedMission, feedSearch], as
       const mission: Mission = data;
       if (workspace === "detail" && mission.ownMission) {
         await router.replace({
-          name: Routes.MY_MISSIONS.name, query: { mission: missionId, conversation: sourceConversation.value },
+          name: Routes.MY_MISSIONS.name,
+          query: {
+            ...(fromFeed.value ? { ...feedNavigationQuery.value, fromFeed: "1" } : {}),
+            mission: missionId,
+            conversation: sourceConversation.value,
+          },
         });
         return;
       }
@@ -252,7 +306,20 @@ watch([() => props.workspace, page, listVersion, focusedMission, feedSearch], as
       }
       missionPage.value = { missions: [mission], totalRecords: 1, pageSize: 1 };
     } else if (workspace === "applications") applications.value = data;
-    else missionPage.value = data;
+    else {
+      missionPage.value = data;
+      const savedScroll = workspace === "feed" && session ? feedScrollBySession.get(session) : undefined;
+      if (savedScroll?.query === feedQuery && session) {
+        await nextTick();
+        if (request.signal.aborted || sessionStore.session !== session) return;
+        const anchor = savedScroll.anchor && document.getElementById(savedScroll.anchor.id);
+        const top = anchor && savedScroll.anchor
+          ? window.scrollY + anchor.getBoundingClientRect().top - savedScroll.anchor.offset
+          : savedScroll.top;
+        window.scrollTo({ top, behavior: "instant" });
+        feedScrollBySession.delete(session);
+      }
+    }
   } catch {
     if (!request.signal.aborted) error.value = "Impossible de charger cette page.";
   }
@@ -365,6 +432,11 @@ async function apply(mission: Mission) {
 
 <template>
   <main class="px-5 py-10 text-slate-950 sm:px-8 sm:py-14">
+    <div v-if="showBackToTop" class="fixed right-6 bottom-6 z-20 hidden lg:block">
+      <Button type="button" aria-label="Retour en haut" title="Retour en haut" rounded class="shadow-md" @click="scrollToTop">
+        <template #icon><PhArrowUp class="size-5" aria-hidden="true" /></template>
+      </Button>
+    </div>
     <Toast :breakpoints="{ '480px': { width: 'calc(100vw - 2rem)', right: '1rem' } }" />
     <div class="mx-auto grid max-w-[896px] gap-6">
       <PageHeader v-if="workspace === 'feed'" :title="sections.feed.title" />
@@ -389,9 +461,13 @@ async function apply(mission: Mission) {
         <RouterLink v-if="sourceConversation" :to="{ name: Routes.MESSAGES.name, query: { conversation: sourceConversation } }" class="hover:underline">
           ← Retour à la conversation
         </RouterLink>
-        <RouterLink :to="{ name: workspace === 'myMissions' ? Routes.MY_MISSIONS.name : Routes.MISSIONS.name }" class="hover:underline">
-          {{ workspace === 'myMissions' ? 'Toutes mes missions' : 'Fil des missions' }}
+        <RouterLink v-if="workspace === 'myMissions'" :to="{ name: Routes.MY_MISSIONS.name }" class="hover:underline">
+          Toutes mes missions
         </RouterLink>
+        <RouterLink
+          v-if="workspace === 'detail' || fromFeed"
+          :to="{ name: Routes.MISSIONS.name, query: fromFeed ? feedNavigationQuery : {} }" class="hover:underline"
+        >Fil des missions</RouterLink>
       </nav>
       <div v-if="canContact && (contactError || messaging.connectionError.value)" class="grid justify-items-start gap-2">
         <Message severity="error">{{ contactError || messaging.connectionError.value }}</Message>
@@ -404,22 +480,44 @@ async function apply(mission: Mission) {
       </div>
       <Message v-if="error" severity="error">{{ error }}</Message>
       <template v-else-if="missionPage">
-        <ul v-if="missionPage.missions.length" class="grid gap-3">
-          <li v-for="mission in missionPage.missions" :key="mission.id" class="grid gap-3 rounded-2xl border border-slate-200 bg-white p-5">
+        <ul v-if="missionPage.missions.length" ref="missionList" class="grid gap-3">
+          <li v-for="mission in missionPage.missions" :id="`mission-card-${mission.id}`" :key="mission.id"
+            class="grid gap-3 rounded-2xl border border-slate-200 bg-white p-5">
             <slot name="mission-content" :mission="mission">
-              <div class="flex flex-wrap items-baseline justify-between gap-2">
-                <h2 class="break-words text-lg font-bold">
-                  <RouterLink v-if="workspace === 'feed'" :to="{ name: Routes.MISSION_DETAILS.name, params: { id: mission.id } }" class="text-violet-900 hover:underline">
-                    {{ mission.title }}
-                  </RouterLink>
-                  <template v-else>{{ mission.title }}</template>
-                </h2>
-                <span class="inline-flex rounded-full border border-emerald-200 bg-emerald-100 px-2.5 py-0.5 text-sm font-semibold text-emerald-900">{{ euro.format(Number(mission.price)) }}</span>
+              <div v-if="workspace === 'feed'" class="grid grid-cols-[minmax(4rem,28%)_minmax(0,1fr)] gap-3 sm:grid-cols-[minmax(0,12rem)_minmax(0,1fr)] sm:gap-5">
+                <MissionCardImage
+                  :category-id="mission.categoryId"
+                  :image-url="mission.images?.find(({ position }) => position === 0)?.url"
+                />
+                <div class="flex min-w-0 flex-col gap-3">
+                  <header class="grid gap-1">
+                    <h2 class="wrap-anywhere text-lg font-bold">
+                      <RouterLink
+                        :to="{ name: Routes.MISSION_DETAILS.name, params: { id: mission.id }, query: { ...feedNavigationQuery, fromFeed: '1' } }"
+                        class="text-violet-900 hover:underline"
+                      >
+                        {{ mission.title }}
+                      </RouterLink>
+                    </h2>
+                    <MissionSchedule :location="mission.location" :datetime="mission.datetime" />
+                  </header>
+                  <p class="line-clamp-2 wrap-anywhere text-sm text-slate-700">{{ mission.description }}</p>
+                  <div class="mt-auto flex items-end justify-between gap-2">
+                    <MissionCategoryLabel :category-id="mission.categoryId" />
+                    <span class="shrink-0 rounded-full border border-emerald-200 bg-emerald-100 px-2.5 py-0.5 text-sm font-semibold text-emerald-900">{{ euro.format(Number(mission.price)) }}</span>
+                  </div>
+                </div>
               </div>
-              <MissionCategoryLabel :category-id="mission.categoryId" />
-              <MissionSchedule :location="mission.location" :datetime="mission.datetime" />
-              <MissionGallery v-if="focusedMission && workspace === 'myMissions'" :images="mission.images ?? []" />
-              <p class="whitespace-pre-wrap break-words text-sm text-slate-700">{{ mission.description }}</p>
+              <template v-else>
+                <div class="flex flex-wrap items-baseline justify-between gap-2">
+                  <h2 class="break-words text-lg font-bold">{{ mission.title }}</h2>
+                  <span class="inline-flex rounded-full border border-emerald-200 bg-emerald-100 px-2.5 py-0.5 text-sm font-semibold text-emerald-900">{{ euro.format(Number(mission.price)) }}</span>
+                </div>
+                <MissionCategoryLabel :category-id="mission.categoryId" />
+                <MissionSchedule :location="mission.location" :datetime="mission.datetime" />
+                <MissionGallery v-if="focusedMission && workspace === 'myMissions'" :images="mission.images ?? []" />
+                <p class="whitespace-pre-wrap break-words text-sm text-slate-700">{{ mission.description }}</p>
+              </template>
             </slot>
             <div v-if="workspace === 'myMissions'" class="flex flex-wrap justify-end gap-2">
               <Badge v-if="mission.status === 'COMPLETED'" value="Terminée" severity="success" class="self-center" />

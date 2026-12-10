@@ -75,6 +75,16 @@ describe('MissionController (integration)', () => {
                 expect(body.missions[0].price).toBe(price);
             }
             await feed({ categories: '0,2' }).expect(400);
+            await Mission.bulkCreate([
+                { ...input, location: 'Saint-Étienne 142000', price: '1' },
+                { ...input, location: 'Saint-Étienne 42001', price: '2' },
+            ]);
+            const { body: postalResults } = await feed({ postalCode: '42000', page: 2 }).expect(200);
+            expect(postalResults).toMatchObject({
+                totalRecords: 13,
+                missions: [{ location: 'Saint-Étienne 42000' }],
+            });
+            await feed({ postalCode: '4200' }).expect(400);
         } finally {
             await Mission.destroy({ where: { authorId: owner.id }, force: true });
             await firstCategory.destroy();

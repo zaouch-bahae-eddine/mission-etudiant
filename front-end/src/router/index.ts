@@ -21,6 +21,7 @@ export const verificationAnchor = "#verification-compte";
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   scrollBehavior(to) {
+    if (to.name === Routes.MISSION_DETAILS.name) return { top: 0 };
     if (to.name === Routes.PROFILE.name && to.hash === verificationAnchor) {
       return { el: verificationAnchor, top: 80 };
     }

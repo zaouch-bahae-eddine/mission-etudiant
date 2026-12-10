@@ -59,6 +59,7 @@ export type MissionStatusUpdateDto = z.infer<typeof missionStatusUpdateSchema>;
 export const missionFeedSchema = z.object({
     q: z.string().trim().max(120).optional(),
     city: z.string().trim().max(100).optional(),
+    postalCode: z.string().regex(/^\d{5}$/).optional(),
     sort: z.enum(['recent', 'oldest', 'price-asc', 'price-desc']).optional(),
     categories: z.string().regex(/^[1-9]\d{0,9}(,[1-9]\d{0,9}){0,49}$/)
         .transform((value) => [...new Set(value.split(',').map(Number))])

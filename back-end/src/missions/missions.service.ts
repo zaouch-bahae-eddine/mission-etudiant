@@ -66,6 +66,9 @@ export class MissionsService {
       const city = containsText('location', filters.city);
       if (city) conditions.push(city);
     }
+    if (filters.postalCode) {
+      conditions.push({ location: { [Op.regexp]: `(^|[^0-9])${filters.postalCode}([^0-9]|$)` } });
+    }
     if (filters.categories?.length) conditions.push({ categoryId: { [Op.in]: filters.categories } });
 
     return this.missionModel.findAndCountAll({

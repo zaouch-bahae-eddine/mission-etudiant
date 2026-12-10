@@ -1,6 +1,20 @@
 import { shallowRef } from "vue";
-import movingImage from "./assets/mission-categories-default-images/demenagement.jpg";
-import cleaningImage from "./assets/mission-categories-default-images/lavage.png";
+import fallbackImage from "./assets/mission-categories-default-images/Autres services.png";
+
+const categoryImageFiles = import.meta.glob<string>("./assets/mission-categories-default-images/*.png", {
+  eager: true,
+  import: "default",
+  query: "?url",
+});
+
+function categoryImageKey(name: string) {
+  return name.trim().normalize("NFC").replaceAll("’", "'").toLocaleLowerCase("fr");
+}
+
+const categoryImages = new Map(Object.entries(categoryImageFiles).map(([path, url]) => {
+  const filename = path.slice(path.lastIndexOf("/") + 1, -".png".length);
+  return [categoryImageKey(filename), url] as const;
+}));
 
 export type MissionCategory = { id: number; name: string };
 export const missionCategories = shallowRef<MissionCategory[]>();
@@ -16,5 +30,5 @@ export function loadMissionCategories() {
 }
 
 export function missionCategoryImage(name?: string) {
-  return name === "Déménagement et manutention" ? movingImage : cleaningImage;
+  return categoryImages.get(categoryImageKey(name ?? "")) ?? fallbackImage;
 }
