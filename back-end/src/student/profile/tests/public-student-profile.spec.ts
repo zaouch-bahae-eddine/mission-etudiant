@@ -2,6 +2,8 @@ import { type INestApplication } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import request from 'supertest';
 import { getTestingModule } from '../../../test/setup.js';
+import { Mission } from '../../../missions/mission.model.js';
+import { MissionSpecHelper } from '../../../missions/tests/mission-spec-helper.js';
 import { UserSpecHelper } from '../../../users/tests/user-spec-helper.js';
 import { UsersService } from '../../../users/users.service.js';
 import { StudentAvailabilityService } from '../../availability/student-availability.service.js';
@@ -36,6 +38,7 @@ describe('Public student profiles (HTTP)', () => {
         const http = request(app.getHttpServer());
         const token = module.get(JwtService).sign({ sub: visitor.id, type: 'access' });
         const path = '/students/public/' + owner.id;
+        const missionIds: number[] = [];
 
         try {
             await module.get(StudentProfileService).create({
@@ -65,6 +68,25 @@ describe('Public student profiles (HTTP)', () => {
                 expect(body).not.toHaveProperty(key);
             }
             await http.get('/students/public/' + visitor.id).expect(404);
+            await http.get(path + '/missions').expect(200, { missions: [], totalRecords: 0, pageSize: 12 });
+            const missionHelper = new MissionSpecHelper();
+            const ownedMission = await missionHelper.createMissionSpec({ authorId: owner.id });
+            missionIds.push(ownedMission.id);
+            const otherMission = await missionHelper.createMissionSpec({ authorId: visitor.id });
+            missionIds.push(otherMission.id);
+            const removedMission = await missionHelper.createMissionSpec({ authorId: owner.id });
+            missionIds.push(removedMission.id);
+            await removedMission.destroy();
+            const publicMissions = await http.get(path + '/missions').expect(200);
+            expect(publicMissions.body).toEqual({
+                missions: [{
+                    id: ownedMission.id, title: ownedMission.title, description: ownedMission.description,
+                    location: ownedMission.location, datetime: ownedMission.datetime.toISOString(), price: ownedMission.price,
+                }],
+                totalRecords: 1,
+                pageSize: 12,
+            });
+            await http.get('/students/public/' + visitor.id + '/missions').expect(404);
             await http.patch('/students/' + owner.id + '/profile').send({ bio: 'Modifiée' }).expect(401);
             await http.patch('/students/' + owner.id + '/profile')
                 .set('Authorization', 'Bearer ' + token).send({ bio: 'Modifiée' }).expect(403);
@@ -72,6 +94,7 @@ describe('Public student profiles (HTTP)', () => {
                 .set('Authorization', 'Bearer ' + token).expect(403);
             expect((await http.get(path).expect(200)).body).toMatchObject({ bio: 'Aide aux devoirs', skills: [{ id: skill.id }] });
         } finally {
+            if (missionIds.length) await Mission.destroy({ where: { id: missionIds }, force: true });
             await StudentVerification.destroy({ where: { userId: owner.id } });
             await users.delete(owner.id);
             await users.delete(visitor.id);

@@ -16,7 +16,7 @@ import { VerifyIdentityWorker } from '../workers/verify-identity.worker.js';
 describe(VERIFY_IDENTITY_QUEUE, () => {
     const verificationId = 42;
     const student = { id: 8 } as User;
-    const files = ['identity.png', 'certificate.pdf'].map(
+    const files = ['recto.png', 'verso.png', 'certificate.pdf'].map(
         (originalname) => ({ originalname }) as Express.Multer.File,
     );
     const transaction = {} as Transaction;
@@ -62,7 +62,7 @@ describe(VERIFY_IDENTITY_QUEUE, () => {
         const controller = module.get(StudentController);
         const result = await controller.verifyIdentity(student, files);
 
-        expect(createDocument).toHaveBeenCalledTimes(2);
+        expect(createDocument).toHaveBeenCalledTimes(3);
         expect(createDocument).toHaveBeenCalledBefore(commit);
         expect(commit).toHaveBeenCalledBefore(add);
         expect(add).toHaveBeenCalledExactlyOnceWith(VERIFY_IDENTITY_QUEUE, {

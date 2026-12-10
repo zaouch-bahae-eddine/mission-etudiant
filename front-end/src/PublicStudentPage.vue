@@ -1,18 +1,173 @@
 <script setup lang="ts">
+import { PhArrowLeft, PhArrowRight, PhChatsCircle, PhInfo, PhPaperPlaneRight } from "@phosphor-icons/vue";
 import { computed, ref, watch } from "vue";
 import { RouterLink, useRoute } from "vue-router";
 import Chip from "primevue/chip";
+import Badge from "primevue/badge";
+import Button from "primevue/button";
 import Message from "primevue/message";
+import { useToast } from "primevue/usetoast";
 import AvailabilitySummary from "./components/AvailabilitySummary.vue";
 import ProfileField from "./components/ProfileField.vue";
 import PublicStudentAvatar from "./components/PublicStudentAvatar.vue";
 import VerifiedProfileBadge from "./components/VerifiedProfileBadge.vue";
+import MissionContact from "./components/MissionContact.vue";
+import MissionSchedule from "./components/MissionSchedule.vue";
+import RoutePaginator from "./components/RoutePaginator.vue";
+import { useMessagingSocket, type Conversation } from "./messaging";
+import { useSessionStore } from "./stores/session";
+import { useAccountStore } from "./stores/account";
+import { applicationStatuses, type ApplicationStatus } from "./missionApplications";
 import { fetchPublicStudents, formatHourlyRate, type PublicStudent } from "./publicStudents";
 import { Routes } from "./router";
 
 const route = useRoute();
+const sourceConversation = computed(() => {
+  const id = route.query.conversation;
+  return typeof id === "string" && /^[1-9]\d{0,18}$/.test(id) ? id : undefined;
+});
+const session = useSessionStore();
+const account = useAccountStore();
+const toast = useToast();
 const profile = ref<PublicStudent | null>();
 const error = ref("");
+type PublicMission = { id: number; title: string; description: string; location: string; datetime: string; price: string };
+type PublicMissionPage = { missions: PublicMission[]; totalRecords: number; pageSize: number };
+const missions = ref<PublicMissionPage | null>();
+const missionsError = ref("");
+const fullMissionList = computed(() => route.query.vue === "missions");
+watch(fullMissionList, () => window.scrollTo({ top: 0 }));
+const missionsPage = computed(() => {
+  if (!fullMissionList.value) return 1;
+  const value = Number(route.query.missionsPage);
+  return Number.isInteger(value) && value >= 1 && value <= 1_000_000 ? value : 1;
+});
+const visibleMissions = computed(() => {
+  const rows = missions.value?.missions ?? [];
+  return fullMissionList.value ? rows : rows.slice(0, 3);
+});
+const euro = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", minimumFractionDigits: 0 });
+
+const messaging = useMessagingSocket();
+const conversations = ref<Conversation[]>([]);
+const messagingUserId = ref("");
+const ownProfile = computed(() => !!profile.value && String(account.profile?.id ?? messagingUserId.value) === String(profile.value.id));
+const latestConversation = computed(() => conversations.value.find((conversation) =>
+  conversation.recipientId === String(profile.value?.id),
+)?.id);
+let conversationVersion = 0;
+const sentConversation = ref<{ recipientId: number; id: string; missionId?: number }>();
+const conversationLink = computed(() => sentConversation.value?.recipientId === profile.value?.id
+  ? sentConversation.value?.id : latestConversation.value);
+
+async function loadConversations() {
+  if (!messaging.connected.value) return;
+  const version = ++conversationVersion;
+  try {
+    const result = await messaging.request("conversation:list", {});
+    if (version !== conversationVersion) return;
+    messagingUserId.value = result.userId;
+    conversations.value = result.conversations;
+    sentConversation.value = undefined;
+  } catch {
+    // Keep the last known conversation available if the socket drops.
+  }
+}
+
+function missionSent(conversationId: string, missionId?: number) {
+  if (profile.value) sentConversation.value = { recipientId: profile.value.id, id: conversationId, missionId };
+  void loadConversations();
+}
+
+function conversationForMission(missionId: number) {
+  if (sentConversation.value?.missionId === missionId) return sentConversation.value.id;
+  return conversations.value.find((conversation) =>
+    conversation.missionId === String(missionId) && conversation.recipientId === String(profile.value?.id),
+  )?.id;
+}
+
+const applied = ref(new Map<number, ApplicationStatus | "existing">());
+const applying = ref(new Set<number>());
+const applicationErrors = ref(new Map<number, string>());
+watch(() => session.session, async (currentSession, _, onCleanup) => {
+  applied.value.clear();
+  applying.value.clear();
+  applicationErrors.value.clear();
+  if (!currentSession) return;
+  const request = new AbortController();
+  onCleanup(() => request.abort());
+  try {
+    const response = await session.fetchAuthenticated("api/mission-applications/me", { signal: request.signal });
+    if (!response?.ok) return;
+    const items: { missionId: string; status: ApplicationStatus }[] = await response.json();
+    if (request.signal.aborted) return;
+    for (const { missionId, status } of items) {
+      if (!applied.value.has(Number(missionId))) applied.value.set(Number(missionId), status);
+    }
+  } catch {
+    // The application endpoint still handles duplicate submissions.
+  }
+}, { immediate: true });
+
+function applicationBadge(missionId: number) {
+  const status = applied.value.get(missionId);
+  return status === "existing" ? { label: "Candidature déjà envoyée", tone: "info" as const }
+    : status ? applicationStatuses[status] : undefined;
+}
+
+async function apply(missionId: number) {
+  const currentSession = session.session;
+  if (!currentSession || ownProfile.value || applying.value.has(missionId) || applied.value.has(missionId)) return;
+  applying.value.add(missionId);
+  applicationErrors.value.delete(missionId);
+  try {
+    const response = await session.fetchAuthenticated(`api/mission/${missionId}/applications`, { method: "POST" });
+    if (session.session !== currentSession || !response) return;
+    if (response.status === 409) {
+      applied.value.set(missionId, "existing");
+      return;
+    }
+    if (response.status === 404) {
+      applicationErrors.value.set(missionId, "Cette mission n’est plus disponible.");
+      return;
+    }
+    if (!response.ok) throw new Error();
+    const { status }: { status: ApplicationStatus } = await response.json();
+    if (session.session !== currentSession) return;
+    applied.value.set(missionId, status);
+    toast.add({ group: "messaging", severity: "success", summary: "Candidature envoyée", life: 3500 });
+  } catch {
+    if (session.session === currentSession) applicationErrors.value.set(missionId, "Impossible d’envoyer ta candidature. Réessaie.");
+  } finally {
+    if (session.session === currentSession) applying.value.delete(missionId);
+  }
+}
+
+watch(() => session.session, (account) => {
+  conversationVersion++;
+  conversations.value = [];
+  sentConversation.value = undefined;
+  messagingUserId.value = "";
+  if (account) messaging.connect();
+}, { immediate: true });
+watch(messaging.connected, (online) => {
+  if (online) void loadConversations();
+});
+messaging.socket.on("message:new", () => void loadConversations());
+
+watch([() => profile.value?.id, missionsPage], async ([id, page], _, onCleanup) => {
+  missions.value = undefined;
+  missionsError.value = "";
+  if (!id) return;
+  const request = new AbortController();
+  onCleanup(() => request.abort());
+  try {
+    const data = await fetchPublicStudents<PublicMissionPage>(`/${id}/missions?page=${page}`, request.signal);
+    if (!request.signal.aborted) missions.value = data;
+  } catch {
+    if (!request.signal.aborted) missionsError.value = "Impossible de charger les missions publiées.";
+  }
+});
 
 watch(() => route.params.id, async (id, _, onCleanup) => {
   const request = new AbortController();
@@ -57,10 +212,13 @@ const mobilityDetails = computed(() => {
   <main class="min-h-screen bg-violet-50/60 px-5 py-8 text-slate-950 sm:py-12">
     <div class="mx-auto grid max-w-5xl gap-6">
       <RouterLink
-        class="w-fit rounded-sm text-sm font-semibold text-violet-800 hover:underline focus-visible:outline-2 focus-visible:outline-offset-4"
-        :to="{ name: Routes.STUDENTS.name, query: { page: route.query.page } }"
+        class="inline-flex w-fit items-center gap-2 rounded-sm text-sm font-semibold text-violet-800 hover:underline focus-visible:outline-2 focus-visible:outline-offset-4"
+        :to="sourceConversation
+          ? { name: Routes.MESSAGES.name, query: { conversation: sourceConversation } }
+          : { name: Routes.STUDENTS.name, query: { page: route.query.page } }"
       >
-        ← Tous les profils étudiants
+        <PhArrowLeft class="size-4 shrink-0" aria-hidden="true" />
+        {{ sourceConversation ? "Retour à la conversation" : "Tous les profils étudiants" }}
       </RouterLink>
 
       <template v-if="profile">
@@ -92,9 +250,75 @@ const mobilityDetails = computed(() => {
               <span v-if="rate" class="text-xl font-bold tabular-nums text-violet-900">{{ rate }}</span>
             </div>
           </div>
+          <div v-if="fullMissionList || (session.session && !ownProfile)" class="flex flex-wrap justify-end gap-2 px-6 pb-6 sm:px-8">
+            <RouterLink
+              v-if="fullMissionList" :to="{ query: { ...route.query, vue: undefined, missionsPage: undefined } }"
+              class="inline-flex items-center gap-2 rounded-md border border-violet-300 px-3 py-2 text-sm font-semibold text-violet-800 hover:bg-violet-50 focus-visible:outline-2"
+            ><PhInfo class="size-4 shrink-0" aria-hidden="true" /> À propos</RouterLink>
+            <RouterLink
+              v-if="session.session && !ownProfile && conversationLink" :to="{ name: Routes.MESSAGES.name, query: { conversation: conversationLink } }"
+              class="inline-flex items-center gap-2 rounded-md bg-violet-700 px-3 py-2 text-sm font-semibold text-white hover:bg-violet-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-700"
+            ><PhChatsCircle class="size-4 shrink-0" aria-hidden="true" /> Conversation</RouterLink>
+            <MissionContact
+              v-if="session.session && !ownProfile" :key="profile.id"
+              share :recipient-id="profile.id" :recipient-name="profile.name" @started="missionSent"
+            />
+          </div>
         </header>
 
+        <section class="grid gap-4 rounded-2xl border border-slate-200 bg-white p-6">
+          <h2 class="text-xl font-bold">{{ fullMissionList ? "Toutes les missions proposées" : "Dernières missions proposées" }}</h2>
+          <Message v-if="missionsError" severity="error">{{ missionsError }}</Message>
+          <p v-else-if="missions === undefined" role="status" class="text-sm text-slate-600">Chargement des missions…</p>
+          <p v-else-if="!missions?.totalRecords" class="text-sm text-slate-600">Aucune mission publiée.</p>
+          <template v-else>
+            <ul class="grid gap-3">
+              <li v-for="mission in visibleMissions" :key="mission.id" class="grid gap-2 rounded-xl border border-slate-200 p-4">
+                <div class="flex flex-wrap items-baseline justify-between gap-2">
+                  <h3 class="font-bold wrap-anywhere">
+                    <RouterLink :to="{ name: Routes.MISSION_DETAILS.name, params: { id: mission.id } }" class="text-violet-800 hover:underline">
+                      {{ mission.title }}
+                    </RouterLink>
+                  </h3>
+                  <span class="rounded-full border border-emerald-200 bg-emerald-100 px-2.5 py-0.5 text-sm font-semibold text-emerald-900">{{ euro.format(Number(mission.price)) }}</span>
+                </div>
+                <MissionSchedule :location="mission.location" :datetime="mission.datetime" />
+                <p class="whitespace-pre-wrap wrap-anywhere text-sm text-slate-700">{{ mission.description }}</p>
+                <div class="flex flex-wrap items-center justify-end gap-2">
+                  <template v-if="session.session && !ownProfile">
+                    <MissionContact
+                      :mission="mission" :recipient-id="profile.id" :recipient-name="profile.name"
+                      :conversation-id="conversationForMission(mission.id)" @started="missionSent($event, mission.id)"
+                    />
+                    <Badge
+                      v-if="applicationBadge(mission.id)" :value="applicationBadge(mission.id)?.label"
+                      :severity="applicationBadge(mission.id)?.tone"
+                    />
+                    <Button v-else label="Postuler" size="small" :loading="applying.has(mission.id)" @click="apply(mission.id)">
+                      <template #icon><PhPaperPlaneRight class="size-4 shrink-0" aria-hidden="true" /></template>
+                    </Button>
+                  </template>
+                  <RouterLink
+                    v-else
+                    :to="ownProfile
+                      ? { name: Routes.MY_MISSIONS.name, query: { mission: mission.id } }
+                      : { name: Routes.LOGIN.name, query: { redirect: Routes.MISSION_DETAILS.name, mission: mission.id } }"
+                    class="rounded-md border border-violet-300 px-3 py-2 text-sm font-semibold text-violet-800 hover:bg-violet-50 focus-visible:outline-2"
+                  >{{ ownProfile ? "Gérer la mission" : "Se connecter pour postuler" }}</RouterLink>
+                </div>
+                <Message v-if="applicationErrors.has(mission.id)" severity="error">{{ applicationErrors.get(mission.id) }}</Message>
+              </li>
+            </ul>
+            <RoutePaginator v-if="fullMissionList" :page="missionsPage" :page-size="missions.pageSize" :total-records="missions.totalRecords" query-key="missionsPage" />
+            <RouterLink
+              v-else-if="missions.totalRecords > 3" :to="{ query: { ...route.query, vue: 'missions', missionsPage: undefined } }"
+              class="inline-flex w-fit items-center gap-2 rounded-md bg-violet-700 px-3 py-2 text-sm font-semibold text-white hover:bg-violet-800 focus-visible:outline-2 focus-visible:outline-offset-2"
+            >Voir toutes les missions <PhArrowRight class="size-4 shrink-0" aria-hidden="true" /></RouterLink>
+          </template>
+        </section>
+
         <div
+          v-if="!fullMissionList"
           class="grid items-start gap-5"
           :class="{ 'lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]': studyDetails.length || mobilityDetails.length }"
         >

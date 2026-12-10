@@ -120,9 +120,14 @@ describe('StudentController verification (HTTP)', () => {
     }
 
     function submitSpecimens() {
+        return submitIdentity()
+            .attach('files', certificate, certificateName);
+    }
+
+    function submitIdentity() {
         return submit()
             .attach('files', identity, identityName)
-            .attach('files', certificate, certificateName);
+            .attach('files', identity, 'verso.png');
     }
 
     async function processSubmittedJob(verificationId: number) {
@@ -217,7 +222,7 @@ describe('StudentController verification (HTTP)', () => {
             });
             expect(
                 await VerificationDocument.count({ where: { verificationId } }),
-            ).toBe(2);
+            ).toBe(3);
         });
 
         const { body } = await submitSpecimens().expect(HttpStatus.CREATED);
@@ -237,6 +242,7 @@ describe('StudentController verification (HTTP)', () => {
         verificationId: number,
         status: string,
         deleted: boolean,
+        hasCertificate = true,
     ) {
         const verification = await StudentVerification.findByPk(verificationId);
         expect(verification).toMatchObject({
@@ -251,7 +257,8 @@ describe('StudentController verification (HTTP)', () => {
         });
         expect(rows).toMatchObject([
             { documentType: 'IDENTITY_DOCUMENT', fileExtension: 'png' },
-            { documentType: 'SCHOOL_CERTIFICATE', fileExtension: 'pdf' },
+            { documentType: 'IDENTITY_DOCUMENT', fileExtension: 'png' },
+            ...(hasCertificate ? [{ documentType: 'SCHOOL_CERTIFICATE', fileExtension: 'pdf' }] : []),
         ]);
         for (const { deletedAt, objectKey } of rows) {
             expect(deletedAt).toEqual(deleted ? expect.any(Date) : null);
@@ -281,7 +288,7 @@ describe('StudentController verification (HTTP)', () => {
         async (_label, result) => {
             const recognize = vi
                 .spyOn(globalThis, 'fetch')
-                .mockResolvedValueOnce(Response.json(result));
+                .mockImplementation(async () => Response.json(result));
             const { body } = await submitSpecimens().expect(HttpStatus.CREATED);
 
             expect(
@@ -290,7 +297,7 @@ describe('StudentController verification (HTTP)', () => {
                 status: 'MANUAL_REVIEW',
                 success: false,
             });
-            expect(recognize).toHaveBeenCalledTimes(1);
+            expect(recognize).toHaveBeenCalledTimes(2);
             await expectStoredDecision(
                 body.verificationId,
                 'MANUAL_REVIEW',
@@ -328,7 +335,7 @@ describe('StudentController verification (HTTP)', () => {
                 ),
         ];
         const recognize = vi.spyOn(globalThis, 'fetch');
-        if (firstImage) recognize.mockResolvedValueOnce(firstImage);
+        recognize.mockResolvedValueOnce(firstImage ?? Response.json({}));
         return recognize
             .mockResolvedValueOnce(
                 Response.json({
@@ -366,6 +373,13 @@ describe('StudentController verification (HTTP)', () => {
             .attach('files', identity, identityName)
             .expect(HttpStatus.BAD_REQUEST);
         await submit()
+            .attach('files', identity, identityName)
+            .attach('files', certificate, certificateName)
+            .expect(HttpStatus.BAD_REQUEST);
+        await submitIdentity()
+            .attach('files', identity, 'extra.png')
+            .expect(HttpStatus.BAD_REQUEST);
+        await submit()
             .attach('files', certificate, 'identity.png')
             .attach('files', certificate, certificateName)
             .expect(HttpStatus.BAD_REQUEST);
@@ -387,14 +401,15 @@ describe('StudentController verification (HTTP)', () => {
             success: true,
             message: null,
         });
-        expect(recognize).toHaveBeenCalledTimes(2);
+        expect(recognize).toHaveBeenCalledTimes(3);
         for (const [index, type, name, bytes] of [
             [0, 'image/png', 'document.png', identity],
-            [1, 'application/pdf', 'document.pdf', certificate],
+            [1, 'image/png', 'document.png', identity],
+            [2, 'application/pdf', 'document.pdf', certificate],
         ] as const) {
             const [url, options] = recognize.mock.calls[index];
             expect(url).toBe(
-                index === 0
+                index < 2
                     ? 'http://ocr-api:8001/ocr/identity-card'
                     : 'http://ocr-api:8001/ocr/school-enrollment-certificate',
             );
@@ -405,6 +420,23 @@ describe('StudentController verification (HTTP)', () => {
             expect(Buffer.from(await file.arrayBuffer())).toEqual(bytes);
         }
         await expectStoredDecision(body.verificationId, 'VERIFIED', true);
+    });
+
+    it('verifies the account from two identity images without reading a certificate', async () => {
+        const recognize = mockRecognition();
+        const { body } = await submitIdentity().expect(HttpStatus.CREATED);
+        expect(await processSubmittedJob(body.verificationId)).toMatchObject({ status: 'VERIFIED', success: true });
+        expect(recognize).toHaveBeenCalledTimes(2);
+        expect(recognize.mock.calls.every(([url]) => String(url).endsWith('/ocr/identity-card'))).toBe(true);
+        await expectStoredDecision(body.verificationId, 'VERIFIED', true, false);
+    });
+
+    it('retains the images when the account name does not match the identity document', async () => {
+        await student?.update({ lastName: 'Martin' });
+        mockRecognition();
+        const { body } = await submitIdentity().expect(HttpStatus.CREATED);
+        expect(await processSubmittedJob(body.verificationId)).toMatchObject({ status: 'MANUAL_REVIEW', success: false });
+        await expectStoredDecision(body.verificationId, 'MANUAL_REVIEW', false, false);
     });
 
     it('retains documents that require manual review', async () => {
@@ -472,7 +504,7 @@ describe('StudentController verification (HTTP)', () => {
         expect(await processSubmittedJob(body.verificationId)).toMatchObject({
             status: 'PENDING',
         });
-        expect(storedFiles.size).toBe(2);
+        expect(storedFiles.size).toBe(3);
         mockRecognition();
         expect(await processSubmittedJob(body.verificationId)).toMatchObject({
             status: 'VERIFIED',

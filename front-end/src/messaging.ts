@@ -1,0 +1,121 @@
+import { io } from "socket.io-client";
+import { onScopeDispose, ref, watch } from "vue";
+import { useSessionStore } from "./stores/session";
+
+export type Conversation = {
+  id: string;
+  missionId: string;
+  missionTitle: string;
+  missionDescription: string;
+  missionLocation: string;
+  missionDatetime: string;
+  missionPrice: string;
+  missionAvailable: boolean;
+  recipientId: string | null;
+  recipientName: string;
+  recipientHasPublicProfile: boolean;
+  recipientAvatarUrl: string | null;
+  recipientLastReadMessageId: string | null;
+  lastReadMessageId: string | null;
+  unreadCount: number;
+};
+
+export type ReadReceipt = { conversationId: string; messageId: string; userId: string };
+export type SharedLocation = { latitude: number; longitude: number };
+
+export function locationMapUrl({ latitude, longitude }: SharedLocation) {
+  const query = encodeURIComponent(`${latitude},${longitude}`);
+  return `https://www.google.com/maps/search/?api=1&query=${query}`;
+}
+
+export type ChatMessage = {
+  id: string;
+  conversationId: string;
+  senderId: string;
+  createdAt: string;
+  content: string
+    | { missionId: string; jobStudentShareObjectMission: true; text?: string }
+    | { type: "photo"; url: string | null; text?: string }
+    | (SharedLocation & { type: "location"; text?: string });
+};
+
+type Requests = {
+  "conversation:list": [Record<string, never>, { userId: string; conversations: Conversation[] }];
+  "conversation:start": [{ missionId: string; recipientId?: string; content?: string }, { conversation: { id: string } }];
+  "message:send": [{ conversationId: string; content?: string; photo?: ArrayBuffer; location?: SharedLocation }, { message: ChatMessage }];
+  "message:history": [{ conversationId: string; beforeId?: string; limit: number }, { messages: ChatMessage[] }];
+  "message:read": [{ conversationId: string; messageId: string }, { ok: true }];
+  "message:unread": [Record<string, never>, { count: number; userId: string }];
+};
+
+export function useMessagingSocket() {
+  const session = useSessionStore();
+  const connected = ref(false);
+  const connectionError = ref("");
+  const socket = io(`${import.meta.env.VITE_MESSAGING_ORIGIN || window.location.origin}/messaging`, {
+    autoConnect: false,
+    auth: (callback) => callback({ token: session.session?.accessToken }),
+    timeout: 5000,
+  });
+  let active = false;
+  let recovering = false;
+  let retriedAuthentication = false;
+
+  function connect() {
+    if (!session.session) return;
+    active = true;
+    retriedAuthentication = false;
+    connectionError.value = "";
+    socket.connect();
+  }
+
+  async function recover() {
+    if (!active || recovering || !session.session) return;
+    const account = session.session;
+    recovering = true;
+    try {
+      const response = await session.fetchAuthenticated("api/users/me");
+      if (!response?.ok) throw new Error();
+      if (active && session.session === account) socket.connect();
+    } catch {
+      if (active) connectionError.value = "Impossible de rétablir la connexion à la messagerie.";
+    } finally {
+      recovering = false;
+    }
+  }
+
+  socket.on("connect", () => {
+    retriedAuthentication = false;
+    connectionError.value = "";
+    connected.value = true;
+  });
+  socket.on("disconnect", (reason) => {
+    connected.value = false;
+    if (reason === "io server disconnect") void recover();
+  });
+  socket.on("connect_error", (error) => {
+    if (error.message === "UNAUTHORIZED" && !retriedAuthentication) {
+      retriedAuthentication = true;
+      void recover();
+    } else {
+      connectionError.value = "Connexion à la messagerie indisponible.";
+    }
+  });
+  const close = () => {
+    active = false;
+    retriedAuthentication = false;
+    socket.disconnect();
+  };
+  watch(() => session.session, close, { flush: "sync" });
+  onScopeDispose(close);
+
+  async function request<Event extends keyof Requests>(event: Event, data: Requests[Event][0]): Promise<Requests[Event][1]> {
+    if (!socket.connected) throw new Error("La messagerie est déconnectée.");
+    const timeout = event === "message:send" && "photo" in data && data.photo ? 20000 : 7000;
+    const result = await socket.timeout(timeout).emitWithAck(event, data);
+    if (!result || result.error) throw new Error(result?.error || "La messagerie est indisponible.");
+    return result;
+  }
+
+  return { socket, connected, connectionError, connect, close, request };
+}

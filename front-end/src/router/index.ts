@@ -10,17 +10,23 @@ export const Routes = {
   AVAILABILITY: { name: "availability", path: "/disponibilites" },
   APPLICATIONS: { name: "applications", path: "/mes-candidatures" },
   MISSIONS: { name: "missions", path: "/missions" },
+  MISSION_DETAILS: { name: "mission-details", path: "/missions/:id" },
   MESSAGES: { name: "messages", path: "/messagerie" },
   MY_MISSIONS: { name: "my-missions", path: "/mes-missions" },
   LOGIN: { name: "login", path: "/connexion" },
   STUDENT_VERIFICATION: { name: "student-verification", path: "/student-verification" },
 };
+export const verificationAnchor = "#verification-compte";
 
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
+  scrollBehavior(to) {
+    if (to.name === Routes.PROFILE.name && to.hash === verificationAnchor) {
+      return { el: verificationAnchor, top: 80 };
+    }
+  },
   routes: [
     { ...Routes.STUDENTS, component: () => import("../StudentDirectoryPage.vue") },
-    { ...Routes.PUBLIC_STUDENT, component: () => import("../PublicStudentPage.vue") },
     {
       path: Routes.STUDENT_VERIFICATION.path,
       name: Routes.STUDENT_VERIFICATION.name,
@@ -32,12 +38,14 @@ const router = createRouter({
       redirect: { name: Routes.PROFILE.name },
       meta: { requiresSession: true },
       children: [
+        { ...Routes.PUBLIC_STUDENT, meta: { requiresSession: false }, component: () => import("../PublicStudentPage.vue") },
         { ...Routes.PROFILE, component: () => import("../ProfilePage.vue") },
         { ...Routes.AVAILABILITY, component: () => import("../AvailabilityPage.vue") },
         { ...Routes.MISSIONS, component: () => import("../AccountWorkspacePage.vue"), props: { workspace: "feed" } },
+        { ...Routes.MISSION_DETAILS, component: () => import("../AccountWorkspacePage.vue"), props: { workspace: "detail" } },
         { ...Routes.MY_MISSIONS, component: () => import("../AccountWorkspacePage.vue"), props: { workspace: "myMissions" } },
         { ...Routes.APPLICATIONS, component: () => import("../AccountWorkspacePage.vue"), props: { workspace: "applications" } },
-        { ...Routes.MESSAGES, component: () => import("../AccountWorkspacePage.vue"), props: { workspace: "messages" } },
+        { ...Routes.MESSAGES, component: () => import("../MessagingPage.vue") },
       ],
     },
     {
@@ -51,6 +59,9 @@ const router = createRouter({
 
 router.beforeEach((to) => {
   if (to.meta.requiresSession && !useSessionStore().session) {
+    if (to.name === Routes.MISSION_DETAILS.name) {
+      return { name: Routes.LOGIN.name, query: { redirect: Routes.MISSION_DETAILS.name, mission: to.params.id } };
+    }
     return { name: Routes.LOGIN.name, query: { redirect: String(to.name) } };
   }
 });

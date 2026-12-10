@@ -147,7 +147,10 @@ export class VerifyStudentIdentityService {
                 documentType === 'SCHOOL_CERTIFICATE' &&
                 fileExtension === 'pdf',
         );
-        if (identityDocuments.length === 0 || certificates.length !== 1) {
+        const certificateDocument = certificates[0];
+        // Les demandes déjà déposées pouvaient contenir un seul côté accompagné d’un certificat.
+        if (identityDocuments.length > 2 || identityDocuments.length < (certificateDocument ? 1 : 2)
+            || certificates.length > 1 || documents.length !== identityDocuments.length + certificates.length) {
             return {
                 status: 'MANUAL_REVIEW',
                 reason: 'Pièces manquantes ou format inattendu',
@@ -256,9 +259,20 @@ export class VerifyStudentIdentityService {
             };
         }
 
+        if (!certificateDocument) {
+            if (!this.isIdentityTextMatch(user.firstName, identity.first_name)
+                || !this.isIdentityTextMatch(user.lastName, identity.last_name)) {
+                return {
+                    status: 'MANUAL_REVIEW',
+                    reason: 'Nom ou prénom différent entre le compte et la pièce d’identité',
+                };
+            }
+            return { status: 'VERIFIED', reason: null };
+        }
+
         const certificate = ocrCertificateSchema.parse(
             await this.requestOcr(
-                certificates[0],
+                certificateDocument,
                 '/ocr/school-enrollment-certificate',
             ),
         );

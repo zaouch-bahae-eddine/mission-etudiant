@@ -15,12 +15,14 @@ import { StudentVerificationModule } from './verification/student-verification.m
 import { UsersModule } from '../users/users.module.js';
 import { AuthModule } from '../auth/auth.module.js';
 import { FileManagerService } from '../file/file-manager.service.js';
+import { MissionsModule } from '../missions/missions.module.js';
 
 @Module({
     imports: [
         ConfigModule,
         AuthModule,
         UsersModule,
+        MissionsModule,
         SequelizeModule.forFeature([
             StudentProfile,
             StudentAvailability,

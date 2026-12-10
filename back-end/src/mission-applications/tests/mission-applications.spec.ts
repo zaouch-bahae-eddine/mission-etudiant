@@ -95,7 +95,19 @@ describe('Mission applications (HTTP and PostgreSQL)', () => {
             .set('Authorization', student.authorization)
             .expect(200)
             .expect(({ body }) =>
-                expect(body).toMatchObject([{ id: application.id, missionTitle: mission.title }]),
+                expect(body).toMatchObject([{
+                    id: application.id,
+                    missionTitle: mission.title,
+                    mission: {
+                        id: mission.id,
+                        title: mission.title,
+                        description: mission.description,
+                        location: mission.location,
+                        price: mission.price,
+                        authorId: owner.id,
+                        authorAvatarUrl: null,
+                    },
+                }]),
             );
         await http
             .get(ownPath)

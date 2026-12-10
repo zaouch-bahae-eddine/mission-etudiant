@@ -12,6 +12,7 @@ import { APP_PIPE } from '@nestjs/core';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { RedisModule } from '@nestjs-modules/ioredis';
 import { QueueModule } from './queue.module.js';
+import { MessagingModule } from './messaging/messaging.module.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -65,6 +66,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
         MissionApplicationsModule,
         UsersModule,
         StudentModule,
+        MessagingModule,
     ],
     providers: [
         { provide: APP_PIPE, useClass: StandardSchemaValidationPipe },

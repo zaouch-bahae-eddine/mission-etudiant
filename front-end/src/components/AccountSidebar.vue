@@ -1,27 +1,31 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import { PhBriefcase, PhCalendarDots, PhChatsCircle, PhClipboardText, PhFolderSimple, PhShieldCheck, PhSignOut, PhUserCircle } from "@phosphor-icons/vue";
 import { RouterLink } from "vue-router";
-import { Routes } from "../router";
+import Badge from "primevue/badge";
+import { Routes, verificationAnchor } from "../router";
 import { useAccountStore } from "../stores/account";
 import PublicStudentAvatar from "./PublicStudentAvatar.vue";
 import SiteBrand from "./SiteBrand.vue";
 import VerifiedProfileBadge from "./VerifiedProfileBadge.vue";
 
 const emit = defineEmits<{ navigate: []; signOut: [] }>();
+defineProps<{ unreadCount: number }>();
 const account = useAccountStore();
 const name = computed(() => [account.profile?.firstName, account.profile?.lastName].filter(Boolean).join(" "));
 const links = [
-  { route: Routes.APPLICATIONS.name, label: "Mes candidatures" },
-  { route: Routes.MISSIONS.name, label: "Fil des missions" },
-  { route: Routes.MESSAGES.name, label: "Messagerie" },
-  { route: Routes.MY_MISSIONS.name, label: "Mes missions créées" },
+  { route: Routes.MISSIONS.name, label: "Trouver une mission", icon: PhBriefcase },
+  { route: Routes.APPLICATIONS.name, label: "Mes candidatures", icon: PhClipboardText },
+  { route: Routes.MY_MISSIONS.name, label: "Mes missions publiées", icon: PhFolderSimple },
+  { route: Routes.MESSAGES.name, label: "Messagerie", icon: PhChatsCircle },
+  { route: Routes.AVAILABILITY.name, label: "Mes disponibilités", icon: PhCalendarDots },
 ];
 </script>
 
 <template>
   <div class="flex min-h-full min-w-0 flex-col gap-6 bg-white px-5 py-5 text-slate-950">
-    <RouterLink class="w-fit rounded-md text-sm font-bold text-violet-900 hover:underline" :to="{ name: Routes.HOME.name }" @click="emit('navigate')">
-      <SiteBrand />
+    <RouterLink class="mx-auto w-fit rounded-md text-base font-bold text-violet-900 hover:underline" :to="{ name: Routes.HOME.name }" @click="emit('navigate')">
+      <SiteBrand stacked />
     </RouterLink>
 
     <div class="grid min-w-0 gap-2 rounded-2xl bg-violet-50 p-4">
@@ -31,12 +35,22 @@ const links = [
           :to="{ name: Routes.PROFILE.name }"
           @click="emit('navigate')"
         >
-          <PublicStudentAvatar class="size-11" :name="name" :url="account.profile?.avatarUrl ?? null" />
-          <span class="min-w-0 wrap-anywhere font-bold">{{ name || "Mon profil" }}</span>
+          <span class="relative inline-flex shrink-0">
+            <PublicStudentAvatar class="size-11" :name="name" :url="account.profile?.avatarUrl ?? null" />
+            <VerifiedProfileBadge v-if="account.studentVerification === 'VERIFIED'" overlay />
+          </span>
+          <span class="grid min-w-0">
+            <span v-if="name" class="wrap-anywhere font-bold">{{ name }}</span>
+          </span>
         </RouterLink>
-        <VerifiedProfileBadge v-if="account.studentVerification === 'VERIFIED'" align="end" />
       </div>
-      <p v-if="account.profile?.email" class="break-all text-sm text-slate-700">{{ account.profile.email }}</p>
+      <p v-if="account.profile?.email" :title="account.profile.email" class="min-w-0 truncate text-sm text-slate-700">{{ account.profile.email }}</p>
+      <RouterLink
+        v-if="account.studentVerification !== undefined && account.studentVerification !== 'VERIFIED'"
+        :to="{ name: Routes.PROFILE.name, hash: verificationAnchor }"
+        class="inline-flex w-fit items-center gap-2 rounded-md py-1 text-sm font-semibold text-violet-800 hover:bg-violet-100 focus-visible:outline-2"
+        @click="emit('navigate')"
+      ><PhShieldCheck class="size-4 shrink-0" aria-hidden="true" weight="fill" /> Vérifier mon compte</RouterLink>
       <p v-if="account.profile?.city" class="wrap-anywhere text-sm text-slate-600">{{ account.profile.city }}</p>
     </div>
 
@@ -45,19 +59,26 @@ const links = [
         v-for="link in links"
         :key="link.route"
         :to="{ name: link.route }"
-        class="rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-800 hover:bg-violet-50 focus-visible:outline-2 focus-visible:outline-offset-2"
+        class="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-800 hover:bg-violet-50 focus-visible:outline-2 focus-visible:outline-offset-2"
         active-class="bg-violet-100 text-violet-900"
         @click="emit('navigate')"
-      >{{ link.label }}</RouterLink>
+      >
+        <component :is="link.icon" class="size-5 shrink-0" aria-hidden="true" />
+        {{ link.label }}
+        <template v-if="link.route === Routes.MESSAGES.name && unreadCount">
+          <Badge :value="unreadCount > 99 ? '99+' : unreadCount" severity="danger" class="ml-auto" aria-hidden="true" />
+          <span class="sr-only"> {{ unreadCount }} {{ unreadCount === 1 ? 'message non lu' : 'messages non lus' }}</span>
+        </template>
+      </RouterLink>
     </nav>
 
     <div class="mt-auto border-t border-slate-200 pt-4">
       <RouterLink v-slot="{ href }" :to="{ name: Routes.HOME.name }" custom>
         <a
           :href="href"
-          class="block rounded-xl bg-red-700 px-3 py-2.5 text-center text-sm font-semibold text-white hover:bg-red-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-800"
+          class="flex items-center justify-center gap-2 rounded-xl bg-red-700 px-3 py-2.5 text-sm font-semibold text-white hover:bg-red-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-800"
           @click.prevent="emit('signOut')"
-        >Se déconnecter</a>
+        ><PhSignOut class="size-4 shrink-0" aria-hidden="true" /> Se déconnecter</a>
       </RouterLink>
     </div>
   </div>

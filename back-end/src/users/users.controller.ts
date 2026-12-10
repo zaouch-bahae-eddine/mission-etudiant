@@ -47,6 +47,7 @@ export class UsersController {
     async getProfile(@CurrentUser() user: User | null) {
         if (!user) throw new UnauthorizedException();
         return {
+            id: user.id,
             ...this.accountInfo(user),
             avatarUrl: await this.usersService.getAvatarUrl(user.avatarKey),
         };

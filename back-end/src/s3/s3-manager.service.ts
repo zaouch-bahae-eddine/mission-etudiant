@@ -60,10 +60,10 @@ export class s3ManagerService {
     }
 
     async uploadFile(
-        file: Express.Multer.File,
+        file: Pick<Express.Multer.File, 'buffer' | 'mimetype' | 'originalname'>,
         bucket: BucketSetting = 'AWS_IDENTITIES_BUCKET',
+        prefix = bucket === 'AWS_AVATAR_BUCKET' ? 'avatars/' : '',
     ): Promise<string> {
-        const prefix = bucket === 'AWS_AVATAR_BUCKET' ? 'avatars/' : '';
         const key = `${prefix}${crypto.randomUUID()}${extname(file.originalname).toLowerCase()}`;
 
         const command = new PutObjectCommand({

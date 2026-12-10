@@ -222,7 +222,7 @@ export class StudentController {
     ): Promise<{ verificationId: number; status: 'PENDING'; message: null }> {
         if (!files || files.length < 2 || files.length > 3) {
             throw new BadRequestException(
-                'Envoyez une ou deux images et un certificat PDF',
+                'Envoyez le recto et le verso de la pièce d’identité. Le certificat PDF est facultatif.',
             );
         }
 
@@ -254,13 +254,10 @@ export class StudentController {
                 }
             }),
         );
-        if (
-            documents.filter(
-                ({ documentType }) => documentType === 'SCHOOL_CERTIFICATE',
-            ).length !== 1
-        ) {
+        const identityCount = documents.filter(({ documentType }) => documentType === 'IDENTITY_DOCUMENT').length;
+        if (identityCount !== 2) {
             throw new BadRequestException(
-                'Un seul certificat de scolarité PDF est requis',
+                'Deux images sont requises pour le recto et le verso de la pièce d’identité.',
             );
         }
 

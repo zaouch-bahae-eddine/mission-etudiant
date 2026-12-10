@@ -109,15 +109,32 @@ export class MissionApplicationsRepository {
         if (!applications.length) return [];
 
         const missions = await this.missions.findAll({
-            attributes: ['id', 'title'],
+            attributes: ['id', 'title', 'description', 'location', 'datetime', 'price', 'authorId', 'deletedAt'],
             where: { id: applications.map(({ missionId }) => missionId) },
             paranoid: false,
         });
-        const titles = new Map(missions.map(({ id, title }) => [String(id), title]));
-        return applications.map((application) => ({
-            ...application,
-            missionTitle: titles.get(String(application.missionId)) ?? null,
-        }));
+        const byId = new Map(missions.map((mission) => [String(mission.id), mission]));
+        const identities = await this.findIdentities(missions.filter((mission) => !mission.deletedAt).map(({ authorId }) => authorId));
+        return applications.map((application) => {
+            const mission = byId.get(String(application.missionId));
+            const author = mission && identities.get(String(mission.authorId));
+            return {
+                ...application,
+                missionTitle: mission?.title ?? null,
+                mission: mission && !mission.deletedAt ? {
+                    id: Number(mission.id),
+                    title: mission.title,
+                    description: mission.description,
+                    location: mission.location,
+                    datetime: mission.datetime,
+                    price: mission.price,
+                    authorId: mission.authorId,
+                    authorName: author?.name ?? null,
+                    authorAvatarUrl: author?.avatarUrl ?? null,
+                    authorHasPublicProfile: author?.hasPublicProfile ?? false,
+                } : null,
+            };
+        });
     }
 
     async findStatusesByMissionIds(userId: number, missionIds: number[]) {
@@ -135,7 +152,21 @@ export class MissionApplicationsRepository {
         const applications = await this.findByMission(missionId, authorId);
         if (!applications.length) return [];
 
-        const userIds = applications.map(({ userId }) => userId);
+        const identities = await this.findIdentities(applications.map(({ userId }) => userId));
+        return applications.map((application) => {
+            const candidate = identities.get(String(application.userId));
+            return {
+                ...application,
+                candidateName: candidate?.name ?? null,
+                candidateAvatarUrl: candidate?.avatarUrl ?? null,
+                hasPublicProfile: candidate?.hasPublicProfile ?? false,
+            };
+        });
+    }
+
+    private async findIdentities(ids: (number | string)[]) {
+        const userIds = [...new Set(ids)];
+        if (!userIds.length) return new Map<string, { name: string | null; avatarUrl: string | null; hasPublicProfile: boolean }>();
         const [users, profiles] = await Promise.all([
             this.users.findAll({
                 attributes: ['id', 'firstName', 'lastName', 'avatarKey'],
@@ -147,17 +178,11 @@ export class MissionApplicationsRepository {
             }),
         ]);
         const publicProfiles = new Set(profiles.map(({ userId }) => String(userId)));
-        const identities = new Map(await Promise.all(users.map(async (user) => {
+        return new Map(await Promise.all(users.map(async (user) => {
             const avatarUrl = await this.usersService.getAvatarUrl(user.avatarKey).catch(() => null);
             const name = [user.firstName, user.lastName].filter(Boolean).join(' ');
-            return [String(user.id), { name, avatarUrl }] as const;
+            return [String(user.id), { name: name || null, avatarUrl, hasPublicProfile: publicProfiles.has(String(user.id)) }] as const;
         })));
-        return applications.map((application) => ({
-            ...application,
-            candidateName: identities.get(String(application.userId))?.name || null,
-            candidateAvatarUrl: identities.get(String(application.userId))?.avatarUrl ?? null,
-            hasPublicProfile: publicProfiles.has(String(application.userId)),
-        }));
     }
 
     async findByMission(

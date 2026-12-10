@@ -1,4 +1,5 @@
 ﻿<script setup lang="ts">
+import { PhArrowLeft, PhSignIn, PhUserCircle, PhUserSwitch } from "@phosphor-icons/vue";
 import { computed, ref } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 import Button from "primevue/button";
@@ -16,7 +17,7 @@ const router = useRouter();
 const verificationDestination = computed(() => {
   const redirect = route.query.redirect;
   const allowed = [Routes.STUDENT_VERIFICATION, Routes.PROFILE, Routes.AVAILABILITY, Routes.MISSIONS,
-    Routes.MY_MISSIONS, Routes.APPLICATIONS, Routes.MESSAGES];
+    Routes.MY_MISSIONS, Routes.APPLICATIONS, Routes.MESSAGES, Routes.MISSION_DETAILS];
   return typeof redirect === "string" && allowed.some(({ name }) => name === redirect) ? redirect : null;
 });
 const email = ref("");
@@ -33,7 +34,14 @@ async function authenticate(login: () => Promise<void>) {
   try {
     await login();
     password.value = "";
-    await router.replace({ name: destination });
+    const mission = route.query.mission;
+    if (destination === Routes.MISSION_DETAILS.name) {
+      await router.replace(typeof mission === "string" && /^[1-9]\d{0,9}$/.test(mission)
+        ? { name: destination, params: { id: mission } }
+        : { name: Routes.MISSIONS.name });
+    } else {
+      await router.replace({ name: destination });
+    }
   } catch (failure) {
     error.value = failure instanceof Error && !(failure instanceof TypeError || failure instanceof SyntaxError)
       ? failure.message
@@ -61,8 +69,8 @@ function signOut() {
 <template>
   <main class="grid min-h-screen place-items-center bg-gray-900 px-5 py-12">
     <div class="w-full max-w-md">
-      <RouterLink class="mb-5 inline-block font-semibold text-violet-800 hover:underline" to="/">
-        ← Retour à l’accueil
+      <RouterLink class="mb-5 inline-flex items-center gap-2 font-semibold text-violet-800 hover:underline" to="/">
+        <PhArrowLeft class="size-4 shrink-0" aria-hidden="true" /> Retour à l’accueil
       </RouterLink>
 
       <Card>
@@ -74,8 +82,12 @@ function signOut() {
             <Message severity="success">
               Vous êtes connecté.
             </Message>
-            <Button :as="RouterLink" :pt="{ root: { to: { name: 'profile' } } }" label="Mon profil" />
-            <Button label="Changer de compte" outlined :pt="{ root: { onClick: signOut } }" />
+            <Button :as="RouterLink" :pt="{ root: { to: { name: 'profile' } } }" label="Mon profil">
+              <template #icon><PhUserCircle class="size-4 shrink-0" aria-hidden="true" /></template>
+            </Button>
+            <Button label="Changer de compte" outlined :pt="{ root: { onClick: signOut } }">
+              <template #icon><PhUserSwitch class="size-4 shrink-0" aria-hidden="true" /></template>
+            </Button>
           </div>
           <form v-else class="grid gap-5" @submit.prevent="submit">
             <div class="grid gap-2">
@@ -90,7 +102,9 @@ function signOut() {
             </div>
             <GoogleSignIn :disabled="loading" @credential="submitGoogle" />
             <Message v-if="error" severity="error" role="alert">{{ error }}</Message>
-            <Button :pt="{ root: { type: 'submit' } }" label="Se connecter" :loading="loading" fluid />
+            <Button :pt="{ root: { type: 'submit' } }" label="Se connecter" :loading="loading" fluid>
+              <template #icon><PhSignIn class="size-4 shrink-0" aria-hidden="true" /></template>
+            </Button>
           </form>
         </template>
       </Card>
