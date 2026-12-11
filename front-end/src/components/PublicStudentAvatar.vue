@@ -11,7 +11,7 @@ watch(() => props.url, () => { unavailable.value = false; });
 
 <template>
   <div class="grid shrink-0 place-items-center overflow-hidden rounded-full bg-violet-100 font-bold text-violet-800" aria-hidden="true">
-    <img v-if="url && !unavailable" :src="url" alt="" class="h-full w-full object-cover" @error="unavailable = true" />
+    <img v-if="url && !unavailable" :src="url" alt="" class="h-full w-full object-cover" loading="lazy" decoding="async" @error="unavailable = true" />
     <span v-else>{{ initials || "?" }}</span>
   </div>
 </template>

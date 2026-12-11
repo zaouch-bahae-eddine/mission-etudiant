@@ -1,11 +1,12 @@
 import {
+    BadRequestException,
     ConflictException,
     ForbiddenException,
     Injectable,
     NotFoundException,
 } from '@nestjs/common';
 import { InjectConnection, InjectModel } from '@nestjs/sequelize';
-import { Op, QueryTypes, UniqueConstraintError } from 'sequelize';
+import { cast, col, fn, Op, QueryTypes, UniqueConstraintError, where, type WhereOptions } from 'sequelize';
 import { Sequelize } from 'sequelize-typescript';
 import { CacheService } from '../cache/cache.service.js';
 import { MissionApplication, MissionApplicationStatus } from '../mission-applications/mission-application.model.js';
@@ -14,10 +15,14 @@ import { StudentProfile } from '../student/profile/student-profile.model.js';
 import { User } from '../users/user.model.js';
 import { UsersService } from '../users/users.service.js';
 import { type ReviewCreationDto } from './review.dto.js';
+import { z } from 'zod';
+import { cursorPage, decodeCursor, encodeCursor } from '../pagination/cursor.js';
 import { Review, ReviewStatus } from './review.model.js';
 
 const publicationDelayMs = 3 * 24 * 60 * 60 * 1000;
-const publicReviewsKey = (userId: number) => `reviews:public:${userId}`;
+const publicReviewsKey = (userId: number) => `reviews:public-page:${userId}`;
+const reviewSummaryKey = (userId: number) => `reviews:summary:${userId}`;
+const publicReviewKeys = (userId: number) => [publicReviewsKey(userId), reviewSummaryKey(userId)];
 
 @Injectable()
 export class ReviewsRepository {
@@ -70,7 +75,7 @@ export class ReviewsRepository {
                     publishedAt: new Date(createdAt.getTime() + publicationDelayMs),
                 }, { transaction });
             });
-            await this.cache.invalidate(publicReviewsKey(reviewedId));
+            await this.cache.invalidate(...publicReviewKeys(reviewedId));
             return review;
         } catch (error) {
             if (error instanceof UniqueConstraintError) {
@@ -98,23 +103,63 @@ export class ReviewsRepository {
         `, { replacements: { reviewerId }, type: QueryTypes.SELECT });
     }
 
-    async findPublic(reviewedId: number) {
-        const reviews = await this.cache.getOrSet(publicReviewsKey(reviewedId), async () => {
+    private publicWhere(reviewedId: number) {
+        return { reviewedId, status: ReviewStatus.PUBLISHED, publishedAt: { [Op.lte]: new Date() } };
+    }
+
+    async publicSummary(reviewedId: number) {
+        return this.cache.getOrSet(reviewSummaryKey(reviewedId), async () => {
+            const [summary] = await this.sequelize.query<{ count: string; average: string | null }>(`
+                SELECT COUNT(*) AS count, AVG(rating) AS average
+                FROM reviews
+                WHERE reviewed_id = :reviewedId AND status = 'PUBLISHED' AND published_at <= :now
+            `, { replacements: { reviewedId, now: new Date() }, type: QueryTypes.SELECT });
+            return { count: Number(summary.count), average: summary.average === null ? null : Number(summary.average) };
+        }, 60, { module: 'reviews' });
+    }
+
+    async findPublic(reviewedId: number, cursor?: string) {
+        const scope = `reviews:${reviewedId}`;
+        const boundary = decodeCursor(cursor, scope, z.object({
+            id: z.number().int().positive().max(2_147_483_647),
+            publishedAt: z.iso.datetime(),
+        }), () => new BadRequestException('Curseur invalide'));
+        const limit = 12;
+        const load = async () => {
+            const conditions: WhereOptions[] = [this.publicWhere(reviewedId)];
+            if (boundary) {
+                const publishedAt = cast(boundary.publishedAt, 'timestamptz');
+                const field = col('published_at');
+                conditions.push({ [Op.or]: [
+                    where(field, Op.lt, publishedAt),
+                    { [Op.and]: [where(field, Op.eq, publishedAt), { id: { [Op.lt]: boundary.id } }] },
+                ] });
+            }
             const rows = await this.reviews.findAll({
-                where: {
-                    reviewedId,
-                    status: ReviewStatus.PUBLISHED,
-                    publishedAt: { [Op.lte]: new Date() },
-                },
+                where: { [Op.and]: conditions },
                 order: [['publishedAt', 'DESC'], ['id', 'DESC']],
+                attributes: {
+                    include: [[fn('to_char', fn('timezone', 'UTC', col('published_at')), 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'), 'cursorTimestamp']],
+                },
+                limit: limit + 1,
             });
-            return rows.map(({ id, missionId, reviewerId, reviewedId, rating, comment, createdAt, publishedAt }) => ({
-                id, missionId, reviewerId, reviewedId, rating, comment,
-                createdAt: createdAt.toISOString(),
-                publishedAt: publishedAt.toISOString(),
-            }));
-        });
-        if (!reviews.length) return [];
+            return rows.map((row) => {
+                const { id, missionId, reviewerId, reviewedId, rating, comment, createdAt, publishedAt } = row;
+                return {
+                    id, missionId, reviewerId, reviewedId, rating, comment,
+                    createdAt: createdAt.toISOString(),
+                    publishedAt: publishedAt.toISOString(),
+                    cursorTimestamp: String(row.getDataValue('cursorTimestamp')),
+                };
+            });
+        };
+        const rows = boundary ? await load() : await this.cache.getOrSet(
+            publicReviewsKey(reviewedId), load, undefined, { module: 'reviews' },
+        );
+        const { items: reviews, nextCursor } = cursorPage(rows, limit, (review) => encodeCursor(scope, {
+            id: review.id, publishedAt: review.cursorTimestamp,
+        }));
+        if (!reviews.length) return { reviews: [], nextCursor };
 
         const reviewerIds = [...new Set(reviews.map(({ reviewerId }) => reviewerId))];
         const missionIds = [...new Set(reviews.map(({ missionId }) => missionId))];
@@ -140,7 +185,7 @@ export class ReviewsRepository {
             },
         ] as const)));
         const missionsById = new Map(missions.map((mission) => [Number(mission.id), mission]));
-        return reviews.map((review) => {
+        const enriched = reviews.map(({ cursorTimestamp, ...review }) => {
             const reviewer = reviewers.get(review.reviewerId);
             const mission = missionsById.get(review.missionId);
             return {
@@ -153,6 +198,7 @@ export class ReviewsRepository {
                 missionAvailable: !!mission && !mission.deletedAt,
             };
         });
+        return { reviews: enriched, nextCursor };
     }
 
     async remove(id: number, reviewerId: number) {
@@ -162,7 +208,7 @@ export class ReviewsRepository {
         });
         const review = reviews[0];
         if (!review) throw new NotFoundException('Avis introuvable');
-        await this.cache.invalidate(publicReviewsKey(review.reviewedId));
+        await this.cache.invalidate(...publicReviewKeys(review.reviewedId));
     }
 
     async publishDue() {
@@ -170,7 +216,7 @@ export class ReviewsRepository {
             where: { status: ReviewStatus.PENDING, publishedAt: { [Op.lte]: new Date() } },
             returning: ['reviewed_id'],
         });
-        const keys = [...new Set(reviews.map(({ reviewedId }) => publicReviewsKey(reviewedId)))];
+        const keys = [...new Set(reviews.flatMap(({ reviewedId }) => publicReviewKeys(reviewedId)))];
         if (keys.length) await this.cache.invalidate(...keys);
         return count;
     }

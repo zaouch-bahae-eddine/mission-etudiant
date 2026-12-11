@@ -71,6 +71,57 @@ $ npm run start:dev
 $ npm run start:prod
 ```
 
+## Traces de développement avec Jaeger
+
+Depuis `back-end`, démarrez les services locaux avec
+`docker compose up -d jaeger redis postgres-statements`. Compose redémarre
+PostgreSQL avec `pg_stat_statements` préchargé et installe l’extension dans
+`nestjs_db`, y compris si le volume existe déjà.
+
+Ajoutez ces variables au fichier `.env` du back-end, puis démarrez l’API
+avec `npm run start:dev` et, si nécessaire, le worker avec `npm run start:worker:dev`.
+
+```dotenv
+OTEL_SDK_DISABLED=false
+OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
+```
+
+Pour une API lancée avec `npm run start:dev` sur la machine hôte, utilisez
+`127.0.0.1`. Le nom `jaeger` est résolu uniquement depuis le réseau Docker
+Compose. Si le service n’apparaît pas dans Jaeger, vérifiez l’adresse OTLP,
+redémarrez l’API, puis appelez `GET http://127.0.0.1:3000/categories` et
+attendez quelques secondes avant de rechercher la trace.
+
+Le traçage est désactivé par défaut. Supprimez `OTEL_SDK_DISABLED` ou mettez-la
+à `true`, puis redémarrez le processus pour le désactiver.
+
+Dans [Jaeger](http://127.0.0.1:16686), sélectionnez `mission-etudiant-api` ou
+`mission-etudiant-worker`. Les traces incluent HTTP, les requêtes Sequelize
+via le pilote PostgreSQL `pg` et les commandes ioredis. Deux appels successifs
+sur une même liste mise en cache permettent d’observer `cache.miss` puis
+`cache.hit`. Le filtre `cache.module` identifie le module appelant.
+Jaeger conserve les traces en mémoire jusqu’au redémarrage du conteneur.
+
+Pour classer les requêtes par fréquence, ouvrez
+`docker compose exec postgres psql -U dev -d nestjs_db` et exécutez
+
+```sql
+SELECT calls, round(total_exec_time::numeric, 2) AS total_ms,
+       round(mean_exec_time::numeric, 2) AS mean_ms, query
+FROM pg_stat_statements
+WHERE dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
+ORDER BY calls DESC, total_exec_time DESC
+LIMIT 20;
+```
+
+## Redis Insight en développement
+
+Depuis `back-end`, lancez `docker compose up -d redisinsight`, puis ouvrez
+[Redis Insight](http://127.0.0.1:5540). Au premier lancement, acceptez les
+conditions dans l’interface. Compose préconfigure la connexion
+`mission-etudiant-dev` vers `redis:6379`. Si elle n’apparaît pas dans la liste,
+ajoutez une connexion avec l’hôte `redis` et le port `6379`.
+
 ## Student verification OCR
 
 The verification worker sends identity images and school certificate PDFs to

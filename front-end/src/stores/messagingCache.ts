@@ -1,6 +1,6 @@
 import { defineStore } from "pinia";
 import { reactive, ref, watch } from "vue";
-import type { ChatMessage, Conversation, ConversationList, ReadReceipt } from "../messaging";
+import { compareMessagingIds as compareIds, mergeConversations, type ChatMessage, type Conversation, type ConversationList, type ReadReceipt } from "../messaging";
 import { useSessionStore } from "./session";
 
 const conversationsTtl = 45_000;
@@ -8,12 +8,8 @@ const conversationsTtl = 45_000;
 type CachedHistory = {
   messages: ChatMessage[];
   newestFetchedId: string | null;
-  hasOlder: boolean;
+  nextCursor: string | null;
 };
-
-function compareIds(a: string, b: string) {
-  return a.length - b.length || a.localeCompare(b);
-}
 
 function mergeMessages(existing: ChatMessage[], incoming: ChatMessage[]) {
   const byId = new Map(existing.map((message) => [message.id, message]));
@@ -25,19 +21,27 @@ export const useMessagingCache = defineStore("messagingCache", () => {
   const sessionStore = useSessionStore();
   const conversations = ref<Conversation[]>();
   const userId = ref("");
+  const linkedConversation = ref<Conversation>();
   const histories = reactive(new Map<string, CachedHistory>());
   const listError = ref("");
+  const listCursor = ref<string | null>(null);
+  const loadingMore = ref(false);
+  let pageCount = 1;
   let fetchedAt = 0;
-  let revision = 0;
+  const listRevision = ref(0);
   let pendingList: Promise<void> | undefined;
 
   watch(() => sessionStore.session, () => {
     conversations.value = undefined;
     userId.value = "";
+    linkedConversation.value = undefined;
     histories.clear();
     listError.value = "";
+    listCursor.value = null;
+    loadingMore.value = false;
+    pageCount = 1;
     fetchedAt = 0;
-    revision++;
+    listRevision.value++;
     pendingList = undefined;
   }, { flush: "sync" });
 
@@ -47,10 +51,10 @@ export const useMessagingCache = defineStore("messagingCache", () => {
 
   function invalidateList() {
     fetchedAt = 0;
-    revision++;
+    listRevision.value++;
   }
 
-  function refreshList(load: () => Promise<ConversationList>) {
+  function refreshList(load: (cursor?: string) => Promise<ConversationList>) {
     const session = sessionStore.session;
     if (!session) return Promise.resolve();
     if (pendingList) return pendingList;
@@ -58,17 +62,22 @@ export const useMessagingCache = defineStore("messagingCache", () => {
     const refresh = async () => {
       try {
         while (sessionStore.session === session) {
-          const currentRevision = revision;
-          const result = await load();
-          if (sessionStore.session !== session) return;
-          if (currentRevision !== revision) continue;
+          const currentRevision = listRevision.value;
+          const loaded = new Map<string, Conversation>();
+          let result = await load();
+          for (let page = 1; ; page++) {
+            for (const conversation of result.conversations) {
+              if (!loaded.has(conversation.id)) loaded.set(conversation.id, conversation);
+            }
+            if (sessionStore.session !== session) return;
+            if (currentRevision !== listRevision.value || page >= pageCount || !result.nextCursor) break;
+            result = await load(result.nextCursor);
+          }
+          if (currentRevision !== listRevision.value) continue;
 
           userId.value = result.userId;
-          conversations.value = result.conversations;
-          const visibleIds = new Set(result.conversations.map(({ id }) => id));
-          for (const id of histories.keys()) {
-            if (!visibleIds.has(id)) histories.delete(id);
-          }
+          conversations.value = mergeConversations([...loaded.values()]);
+          listCursor.value = result.nextCursor;
           fetchedAt = Date.now();
           return;
         }
@@ -83,14 +92,34 @@ export const useMessagingCache = defineStore("messagingCache", () => {
     return work;
   }
 
-  function storeHistory(conversationId: string, messages: ChatMessage[], limit: number, beforeId?: string) {
+  async function loadMore(load: (cursor: string) => Promise<ConversationList>) {
+    const session = sessionStore.session;
+    const cursor = listCursor.value;
+    if (!session || !cursor || loadingMore.value || pendingList) return;
+    const currentRevision = listRevision.value;
+    loadingMore.value = true;
+    listError.value = "";
+    try {
+      const result = await load(cursor);
+      if (sessionStore.session !== session || currentRevision !== listRevision.value || listCursor.value !== cursor) return;
+      conversations.value = mergeConversations(conversations.value ?? [], result.conversations);
+      listCursor.value = result.nextCursor;
+      pageCount++;
+    } catch {
+      if (sessionStore.session === session) listError.value = "Impossible de charger les conversations suivantes.";
+    } finally {
+      if (sessionStore.session === session) loadingMore.value = false;
+    }
+  }
+
+  function storeHistory(conversationId: string, messages: ChatMessage[], nextCursor: string | null, cursor?: string) {
     const previous = histories.get(conversationId);
     const sorted = mergeMessages([], messages.filter((message) => message.conversationId === conversationId));
-    if (beforeId) {
+    if (cursor) {
       histories.set(conversationId, {
         messages: mergeMessages(previous?.messages ?? [], sorted),
         newestFetchedId: previous?.newestFetchedId ?? null,
-        hasOlder: messages.length === limit,
+        nextCursor,
       });
       return;
     }
@@ -108,7 +137,7 @@ export const useMessagingCache = defineStore("messagingCache", () => {
     histories.set(conversationId, {
       messages: mergeMessages(kept, sorted),
       newestFetchedId: latest,
-      hasOlder: keptOlder ? (previous?.hasOlder ?? false) : messages.length === limit,
+      nextCursor: keptOlder ? previous?.nextCursor ?? null : nextCursor,
     });
   }
 
@@ -118,23 +147,27 @@ export const useMessagingCache = defineStore("messagingCache", () => {
     histories.set(message.conversationId, {
       messages: mergeMessages(previous?.messages ?? [], [message]),
       newestFetchedId: previous?.newestFetchedId ?? null,
-      hasOlder: previous?.hasOlder ?? false,
+      nextCursor: previous?.nextCursor ?? null,
     });
 
-    const index = conversations.value?.findIndex(({ id }) => id === message.conversationId) ?? -1;
-    const conversation = conversations.value?.[index];
+    const listed = conversations.value?.find(({ id }) => id === message.conversationId);
+    const linked = linkedConversation.value?.id === message.conversationId ? linkedConversation.value : undefined;
+    const conversation = listed ?? linked;
     if (!conversation || compareIds(message.id, conversation.lastMessage?.id ?? "0") <= 0) return;
     conversation.lastMessage = message;
     if (userId.value && message.senderId !== userId.value
       && compareIds(message.id, conversation.lastReadMessageId ?? "0") > 0) {
       conversation.unreadCount++;
     }
-    conversations.value?.splice(index, 1);
-    conversations.value?.unshift(conversation);
+    if (linked && linked !== conversation) linkedConversation.value = conversation;
+    if (conversations.value) {
+      conversations.value = mergeConversations(conversations.value, [conversation]);
+    }
   }
 
   function receiveRead({ conversationId, messageId, userId: readerId }: ReadReceipt) {
-    const conversation = conversations.value?.find(({ id }) => id === conversationId);
+    const conversation = conversations.value?.find(({ id }) => id === conversationId)
+      ?? (linkedConversation.value?.id === conversationId ? linkedConversation.value : undefined);
     if (!conversation) return;
     if (readerId === userId.value) {
       const previous = conversation.lastReadMessageId ?? "0";
@@ -154,5 +187,5 @@ export const useMessagingCache = defineStore("messagingCache", () => {
     }
   }
 
-  return { conversations, userId, histories, listError, isFresh, invalidateList, refreshList, storeHistory, receiveMessage, receiveRead };
+  return { conversations, linkedConversation, userId, histories, listError, listCursor, listRevision, loadingMore, isFresh, invalidateList, refreshList, loadMore, storeHistory, receiveMessage, receiveRead };
 });

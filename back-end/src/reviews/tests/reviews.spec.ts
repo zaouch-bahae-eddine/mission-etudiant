@@ -76,15 +76,16 @@ describe('Reviews (HTTP and publication)', () => {
             await eligibility(author.id).expect(200).expect(({ body }) =>
                 expect(targetsForMission(body)).toEqual([]));
             const { body: reciprocal } = await create(student.id, author.id).expect(201);
-            await http.get(publicPath).expect(200, []);
+            await http.get(publicPath).expect(200, { reviews: [], nextCursor: null });
 
             const repository = module.get(ReviewsRepository);
+            expect(await repository.publicSummary(student.id)).toEqual({ count: 0, average: null });
             await repository.publishDue();
             expect((await Review.findByPk(review.id))?.status).toBe(ReviewStatus.PENDING);
             await Review.update({ publishedAt: new Date(0) }, { where: { id: review.id } });
             await repository.publishDue();
             await http.get(publicPath).expect(200).expect(({ body }) =>
-                expect(body).toMatchObject([{
+                expect(body.reviews).toMatchObject([{
                     id: review.id,
                     rating: 5,
                     reviewerFirstName: author.firstName.trim(),
@@ -95,18 +96,19 @@ describe('Reviews (HTTP and publication)', () => {
                 }]));
             await StudentProfile.create({ userId: author.id, bio: 'Présentation' });
             await mission.update({ title: 'Mission réalisée' });
-            await http.get(`/students/public/${student.id}`).expect(200).expect(({ body }) =>
-                expect(body.reviews).toMatchObject([{
-                    id: review.id,
-                    reviewerHasPublicProfile: true,
-                    missionTitle: 'Mission réalisée',
-                }]));
+            await http.get(`/students/public/${student.id}`).expect(200).expect(({ body }) => {
+                expect(body).toMatchObject({
+                    reviewsNextCursor: null, reviewSummary: { count: 1, average: 5 },
+                    reviews: [{ id: review.id, reviewerHasPublicProfile: true, missionTitle: 'Mission réalisée' }],
+                });
+            });
 
             const deletePath = `/reviews/${review.id}`;
             await http.delete(deletePath).auth(token(student.id), { type: 'bearer' }).expect(404);
             await http.delete(deletePath).auth(token(author.id), { type: 'bearer' }).expect(204);
+            expect(await repository.publicSummary(student.id)).toEqual({ count: 0, average: null });
             await repository.publishDue();
-            await http.get(publicPath).expect(200, []);
+            await http.get(publicPath).expect(200, { reviews: [], nextCursor: null });
             expect((await Review.findByPk(review.id))?.status).toBe(ReviewStatus.REMOVED);
             expect((await Review.findByPk(reciprocal.id))?.status).toBe(ReviewStatus.PENDING);
             await create(author.id, student.id).expect(409);

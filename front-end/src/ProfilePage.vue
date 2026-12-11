@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import PageHeader from "./components/PageHeader.vue";
+import profileMascot from "./assets/Mascotte-devant-miroir.png";
 import { onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { storeToRefs } from "pinia";
@@ -175,22 +177,22 @@ async function toggleSkill(id: number) {
   <main class="min-h-screen bg-violet-50 px-5 py-10 text-slate-900 sm:py-16">
     <Toast :breakpoints="{ '480px': { width: 'calc(100vw - 2rem)', right: '1rem' } }" />
     <div class="mx-auto grid max-w-2xl gap-6">
-      <Card>
+      <PageHeader title="Mon profil" :illustration="{ src: profileMascot, width: 1448, height: 1086 }">
         <template #title>
-          <div class="flex flex-wrap items-center justify-between gap-3">
-            <div class="flex items-center gap-2">
-              <h1 class="text-2xl font-bold">Mon profil</h1>
-              <VerifiedProfileBadge v-if="studentVerification === 'VERIFIED'" />
-            </div>
-            <RouterLink
-              v-if="profile && studentProfile"
-              :to="{ name: Routes.PUBLIC_STUDENT.name, params: { id: profile.id } }"
-              class="inline-flex items-center rounded-md border border-violet-300 px-3 py-2 text-sm font-semibold text-violet-800 hover:bg-violet-50 focus-visible:outline-2"
-            >Mode visiteur</RouterLink>
-          </div>
+          <span class="flex flex-wrap items-center gap-2">
+            Mon profil
+            <VerifiedProfileBadge v-if="studentVerification === 'VERIFIED'" />
+          </span>
         </template>
+      </PageHeader>
+      <Card>
         <template #content>
           <div v-if="profile" class="grid gap-5">
+            <RouterLink
+              v-if="studentProfile"
+              :to="{ name: Routes.PUBLIC_STUDENT.name, params: { id: profile.id } }"
+              class="inline-flex w-fit items-center justify-self-end rounded-md border border-violet-300 px-3 py-2 text-sm font-semibold text-violet-800 hover:bg-violet-50 focus-visible:outline-2"
+            >Mode visiteur</RouterLink>
             <ProfileAvatar
               :url="profile.avatarUrl"
               :first-name="profile.firstName"

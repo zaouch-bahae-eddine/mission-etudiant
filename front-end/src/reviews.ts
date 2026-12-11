@@ -16,6 +16,13 @@ export type Review = {
   missionAvailable: boolean;
 };
 
+export async function fetchReviewPage(userId: number, cursor: string, signal: AbortSignal) {
+  const params = new URLSearchParams({ cursor });
+  const result = await fetch(`${import.meta.env.BASE_URL}api/users/${userId}/reviews?${params}`, { signal });
+  if (!result.ok) throw new Error();
+  return result.json() as Promise<{ reviews: ReviewResponse[]; nextCursor: string | null }>;
+}
+
 export type ReviewResponse = Omit<Review, "reviewedUserId"> & { reviewedId: number };
 export type ReviewTarget = Pick<Review, "missionId" | "reviewedUserId">;
 type ReviewInput = Pick<Review, "reviewedUserId" | "rating" | "comment">;

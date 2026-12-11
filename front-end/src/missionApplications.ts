@@ -6,3 +6,4 @@ export const applicationStatuses = {
 } as const;
 
 export type ApplicationStatus = keyof typeof applicationStatuses;
+export type ApplicationPage<T> = { applications: T[]; nextCursor: string | null };

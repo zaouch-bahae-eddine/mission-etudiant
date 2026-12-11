@@ -7,12 +7,17 @@ import {
     Param,
     Patch,
     Post,
+    Query,
     UseGuards,
 } from '@nestjs/common';
 import z from 'zod';
 import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
 import { JwtAuthGuard } from '../auth/jwtAuth.guard.js';
 import { type User } from '../users/user.model.js';
+import {
+    applicationIdSchema, applicationPageSchema, userApplicationPageSchema,
+    type ApplicationPageQuery, type UserApplicationPageQuery,
+} from './mission-application.dto.js';
 import { MissionApplicationStatus } from './mission-application.model.js';
 import {
     type ApplicationDecision,
@@ -24,10 +29,6 @@ const missionIdSchema = z
     .regex(/^[1-9]\d{0,9}$/)
     .transform(Number)
     .pipe(z.number().max(2147483647));
-const applicationIdSchema = z
-    .string()
-    .regex(/^[1-9]\d{0,18}$/)
-    .refine((id) => id.length < 19 || id <= '9223372036854775807');
 const decisionSchema = z.strictObject({
     status: z.enum([
         MissionApplicationStatus.PENDING,
@@ -54,8 +55,11 @@ export class MissionApplicationsController {
 
     @Get('mission-applications/me')
     @Header('Cache-Control', 'private, no-store')
-    findMine(@CurrentUser() user: User) {
-        return this.applications.findMineWithMissionTitle(user.id);
+    findMine(
+        @CurrentUser() user: User,
+        @Query({ schema: userApplicationPageSchema }) query: UserApplicationPageQuery,
+    ) {
+        return this.applications.findMineWithMissionTitle(user.id, query);
     }
 
     @Get('mission/:missionId/applications')
@@ -63,8 +67,9 @@ export class MissionApplicationsController {
     findByMission(
         @Param('missionId', { schema: missionIdSchema }) missionId: number,
         @CurrentUser() user: User,
+        @Query({ schema: applicationPageSchema }) query: ApplicationPageQuery,
     ) {
-        return this.applications.findCandidates(missionId, user.id);
+        return this.applications.findCandidates(missionId, user.id, query);
     }
 
     @Patch('mission/:missionId/applications/:id')

@@ -38,7 +38,7 @@ describe('My student skills (HTTP)', () => {
 
         try {
             await http.get(catalogPath).expect(401);
-            await http.post(path).set(headers(user.id)).send({ name }).expect(400);
+            await http.post(`/students/${user.id}/skills`).set(headers(user.id)).send({ name }).expect(400);
             await http.put(selectionPath).set(headers(user.id)).expect(404);
             await module.get(StudentProfileService).create({ userId: user.id });
 

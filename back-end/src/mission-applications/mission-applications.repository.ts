@@ -1,13 +1,16 @@
 import {
+    BadRequestException,
     ConflictException,
     ForbiddenException,
     Injectable,
     NotFoundException,
 } from '@nestjs/common';
 import { InjectConnection, InjectModel } from '@nestjs/sequelize';
-import { type Transaction, UniqueConstraintError } from 'sequelize';
+import { literal, Op, QueryTypes, type Transaction, type WhereOptions, UniqueConstraintError } from 'sequelize';
 import { Sequelize } from 'sequelize-typescript';
 import { CacheService } from '../cache/cache.service.js';
+import { cursorPage, decodeCursor, encodeCursor } from '../pagination/cursor.js';
+import { applicationIdSchema, type ApplicationPageQuery, type UserApplicationPageQuery } from './mission-application.dto.js';
 import { Mission } from '../missions/mission.model.js';
 import { StudentProfile } from '../student/profile/student-profile.model.js';
 import { User } from '../users/user.model.js';
@@ -27,9 +30,11 @@ type ApplicationListItem = Pick<
     'id' | 'missionId' | 'userId' | 'status'
 > & { createdAt: string; updatedAt: string };
 
-const cachePrefix = 'mission_applications:';
-const userApplicationsTtl = 24 * 60 * 60;
-const missionApplicationsTtl = 300;
+const cachePrefix = 'mission_applications:page:';
+const applicationsTtl = 300;
+const pageSize = 12;
+const accents = 'àáâäãåçéèêëìíîïñòóôöõùúûüýÿ';
+const plainLetters = accents.normalize('NFD').replace(/\p{M}/gu, '');
 
 function toListItem({
     id,
@@ -95,29 +100,22 @@ export class MissionApplicationsRepository {
         }
     }
 
-    async findByUser(userId: number): Promise<ApplicationListItem[]> {
-        const key = `${cachePrefix}user:${userId}`;
-        return this.cache.getOrSet(key, async () => {
-            const rows = await this.applications.findAll({
-                where: { userId },
-                order: [['id', 'DESC']],
-            });
-            return rows.map(toListItem);
-        }, userApplicationsTtl, { protectInvalidation: true });
+    findByUser(userId: number, query: UserApplicationPageQuery = {}) {
+        return this.findPage(`${cachePrefix}user:${userId}`, { userId }, query);
     }
 
-    async findMineWithMissionTitle(userId: number) {
-        const applications = await this.findByUser(userId);
-        if (!applications.length) return [];
+    async findMineWithMissionTitle(userId: number, query: UserApplicationPageQuery = {}) {
+        const { items, nextCursor } = await this.findByUser(userId, query);
+        if (!items.length) return { applications: [], nextCursor };
 
         const missions = await this.missions.findAll({
             attributes: ['id', 'title', 'description', 'location', 'datetime', 'price', 'authorId', 'deletedAt', 'categoryId'],
-            where: { id: applications.map(({ missionId }) => missionId) },
+            where: { id: items.map(({ missionId }) => missionId) },
             paranoid: false,
         });
         const byId = new Map(missions.map((mission) => [String(mission.id), mission]));
         const identities = await this.findIdentities(missions.filter((mission) => !mission.deletedAt).map(({ authorId }) => authorId));
-        return applications.map((application) => {
+        const applications = items.map((application) => {
             const mission = byId.get(String(application.missionId));
             const author = mission && identities.get(String(mission.authorId));
             return {
@@ -139,6 +137,18 @@ export class MissionApplicationsRepository {
                 } : null,
             };
         });
+        return { applications, nextCursor };
+    }
+
+    async countByMissionIds(missionIds: number[]) {
+        if (!missionIds.length) return new Map<number, number>();
+        const rows = await this.sequelize.query<{ missionId: string; count: string }>(`
+            SELECT mission_id AS "missionId", COUNT(*) AS count
+            FROM mission_applications
+            WHERE mission_id IN (:missionIds)
+            GROUP BY mission_id
+        `, { replacements: { missionIds }, type: QueryTypes.SELECT });
+        return new Map(rows.map(({ missionId, count }) => [Number(missionId), Number(count)]));
     }
 
     async findStatusesByMissionIds(userId: number, missionIds: number[]) {
@@ -152,12 +162,10 @@ export class MissionApplicationsRepository {
     }
 
 
-    async findCandidates(missionId: number, authorId: number) {
-        const applications = await this.findByMission(missionId, authorId);
-        if (!applications.length) return [];
-
-        const identities = await this.findIdentities(applications.map(({ userId }) => userId));
-        return applications.map((application) => {
+    async findCandidates(missionId: number, authorId: number, query: ApplicationPageQuery = {}) {
+        const { items, nextCursor } = await this.findByMission(missionId, authorId, query);
+        const identities = await this.findIdentities(items.map(({ userId }) => userId));
+        const applications = items.map((application) => {
             const candidate = identities.get(String(application.userId));
             return {
                 ...application,
@@ -166,6 +174,7 @@ export class MissionApplicationsRepository {
                 hasPublicProfile: candidate?.hasPublicProfile ?? false,
             };
         });
+        return { applications, nextCursor };
     }
 
     private async findIdentities(ids: (number | string)[]) {
@@ -189,19 +198,39 @@ export class MissionApplicationsRepository {
         })));
     }
 
-    async findByMission(
-        missionId: number,
-        authorId: number,
-    ): Promise<ApplicationListItem[]> {
+    async findByMission(missionId: number, authorId: number, query: ApplicationPageQuery = {}) {
         await this.findMission(missionId, authorId);
-        const key = `${cachePrefix}mission:${missionId}`;
-        return this.cache.getOrSet(key, async () => {
+        return this.findPage(`${cachePrefix}mission:${missionId}`, { missionId }, query);
+    }
+
+    private findPage(
+        key: string, owner: WhereOptions, { cursor, status, q, missionIds }: UserApplicationPageQuery,
+    ) {
+        const search = q?.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
+        const scope = JSON.stringify([key, status ?? null, search || null, missionIds ?? null]);
+        const beforeId = decodeCursor(cursor, scope, applicationIdSchema, () => new BadRequestException('Curseur invalide'));
+        const load = async () => {
+            const conditions: WhereOptions[] = [owner];
+            if (beforeId) conditions.push({ id: { [Op.lt]: beforeId } });
+            if (status) conditions.push({ status });
+            if (missionIds) conditions.push({ missionId: { [Op.in]: missionIds } });
+            if (search) {
+                conditions.push(literal(`
+                    EXISTS (
+                        SELECT 1 FROM missions m WHERE m.id = "MissionApplication"."mission_id"
+                        AND strpos(translate(lower(m.title), '${accents}', '${plainLetters}'), ${this.sequelize.escape(search)}) > 0
+                    )
+                `));
+            }
             const rows = await this.applications.findAll({
-                where: { missionId },
+                where: { [Op.and]: conditions },
                 order: [['id', 'DESC']],
+                limit: pageSize + 1,
             });
-            return rows.map(toListItem);
-        }, missionApplicationsTtl, { protectInvalidation: true });
+            return cursorPage(rows.map(toListItem), pageSize, ({ id }) => encodeCursor(scope, id));
+        };
+        if (beforeId || status || search || missionIds) return load();
+        return this.cache.getOrSet(key, load, applicationsTtl, { module: 'mission-applications' });
     }
 
     decide(
@@ -232,7 +261,7 @@ export class MissionApplicationsRepository {
     ): Promise<MissionApplication> {
         const updated = await this.sequelize.transaction(
             async (transaction) => {
-                await this.findMission(missionId, actor.authorId, transaction);
+                const mission = await this.findMission(missionId, actor.authorId, transaction);
                 const where = {
                     id,
                     missionId,
@@ -246,6 +275,10 @@ export class MissionApplicationsRepository {
                 });
                 if (!application) {
                     throw new NotFoundException('Application not found');
+                }
+                if (mission.status === 'COMPLETED'
+                    && (status === MissionApplicationStatus.ACCEPTED || status === MissionApplicationStatus.REJECTED)) {
+                    throw new ConflictException('Cette mission est terminée.');
                 }
                 const canChange = status === MissionApplicationStatus.PENDING
                     ? application.status === MissionApplicationStatus.ACCEPTED

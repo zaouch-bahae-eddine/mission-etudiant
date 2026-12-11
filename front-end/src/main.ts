@@ -3,6 +3,7 @@ import { createPinia } from "pinia";
 
 import PrimeVue from "primevue/config";
 import ToastService from "primevue/toastservice";
+import { definePreset } from "@primeuix/themes";
 import Aura from "@primeuix/themes/aura";
 
 import App from "./App.vue";
@@ -16,7 +17,9 @@ app.use(router);
 
 app.use(PrimeVue, {
   theme: {
-    preset: Aura,
+    preset: definePreset(Aura, {
+      semantic: { transitionDuration: "var(--app-hover-duration)" },
+    }),
     options: {
         darkModeSelector: "none"
     }

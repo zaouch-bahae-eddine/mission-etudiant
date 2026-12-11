@@ -66,22 +66,29 @@ describe('MissionController (integration)', () => {
                 http.get('/mission/feed').auth(jwt, { type: 'bearer' }).query({ ...filters, ...query });
 
             const { body: firstPage } = await feed({ sort: 'price-asc' }).expect(200);
-            expect(firstPage).toMatchObject({ totalRecords: 13, pageSize: 12, hasNextPage: true });
-            expect(firstPage.missions.map(({ price }) => Number(price))).toEqual(Array.from({ length: 12 }, (_, i) => (i + 1) * 10));
-            const { body: secondPage } = await feed({ sort: 'price-asc', page: 2 }).expect(200);
-            expect(secondPage).toMatchObject({ totalRecords: 13, hasNextPage: false, missions: [{ price: '130.00' }] });
-            for (const [sort, price] of [['oldest', '10.00'], ['recent', '130.00'], ['price-desc', '130.00']]) {
+            expect(firstPage.nextCursor).toEqual(expect.any(String));
+            expect(firstPage.missions.map(({ price }: { price: string }) => Number(price)))
+                .toEqual(Array.from({ length: 12 }, (_, i) => (i + 1) * 10));
+            const { body: secondPage } = await feed({ sort: 'price-asc', cursor: firstPage.nextCursor }).expect(200);
+            expect(secondPage).toMatchObject({ nextCursor: null, missions: [{ price: '130.00' }] });
+            await feed({ sort: 'price-desc', cursor: firstPage.nextCursor }).expect(400);
+            for (const [sort, first, last] of [
+                ['oldest', '10.00', '130.00'], ['recent', '130.00', '10.00'], ['price-desc', '130.00', '10.00'],
+            ]) {
                 const { body } = await feed({ sort }).expect(200);
-                expect(body.missions[0].price).toBe(price);
+                expect(body.missions[0].price).toBe(first);
+                const { body: tail } = await feed({ sort, cursor: body.nextCursor }).expect(200);
+                expect(tail).toMatchObject({ nextCursor: null, missions: [{ price: last }] });
             }
             await feed({ categories: '0,2' }).expect(400);
             await Mission.bulkCreate([
                 { ...input, location: 'Saint-Étienne 142000', price: '1' },
                 { ...input, location: 'Saint-Étienne 42001', price: '2' },
             ]);
-            const { body: postalResults } = await feed({ postalCode: '42000', page: 2 }).expect(200);
+            const { body: postalPage } = await feed({ postalCode: '42000' }).expect(200);
+            const { body: postalResults } = await feed({ postalCode: '42000', cursor: postalPage.nextCursor }).expect(200);
             expect(postalResults).toMatchObject({
-                totalRecords: 13,
+                nextCursor: null,
                 missions: [{ location: 'Saint-Étienne 42000' }],
             });
             await feed({ postalCode: '4200' }).expect(400);
@@ -120,7 +127,7 @@ describe('MissionController (integration)', () => {
             expect(result.missions.map(({ id }) => id)).toEqual([mine.id]);
             expect(result.hasNextPage).toBe(false);
             expect((await controller.getMine(owner, 2)).missions).toEqual([]);
-            const feed = await controller.getFeed(1, owner);
+            const feed = await controller.getFeed(undefined, owner);
             expect(feed.missions.map(({ id }) => id)).toEqual(expect.arrayContaining([mine.id, theirs.id]));
         } finally {
             await mine.destroy({ force: true });

@@ -6,6 +6,7 @@ import Button from "primevue/button";
 import Card from "primevue/card";
 import Message from "primevue/message";
 import ToggleSwitch from "primevue/toggleswitch";
+import PageHeader from "./components/PageHeader.vue";
 import { useSessionStore } from "./stores/session";
 
 const props = defineProps<{ embedded?: boolean; status?: string | null }>();
@@ -125,12 +126,13 @@ async function submit(event: Event) {
         <PhArrowLeft class="size-4 shrink-0" aria-hidden="true" /> Retour à l’accueil
       </RouterLink>
 
+      <PageHeader
+        v-if="!embedded" title="Vérification du compte" title-id="student-verification-title"
+        :show-mascot="false" class="mb-4"
+      />
       <Card>
-        <template #title>
-          <component :is="embedded ? 'h2' : 'h1'" id="student-verification-title"
-            class="flex items-center gap-2 text-2xl font-bold">
-            Vérification du compte
-          </component>
+        <template v-if="embedded" #title>
+          <h2 id="student-verification-title" class="flex items-center gap-2 text-2xl font-bold">Vérification du compte</h2>
         </template>
         <template #content>
           <div v-if="!sessionStore.session" class="grid justify-items-start gap-4">

@@ -1,4 +1,6 @@
 import { Injectable } from '@nestjs/common';
+import { CacheService } from '../../cache/cache.service.js';
+import { studentAvailabilityKey, studentDirectoryKey } from '../student-cache-keys.js';
 import { StudentProfile } from '../profile/student-profile.model.js';
 import { InjectModel } from '@nestjs/sequelize';
 import { StudentAvailability } from './student-availability.model.js';
@@ -26,18 +28,23 @@ export class StudentAvailabilityService {
         @InjectModel(StudentProfile)
         private readonly profileModel: typeof StudentProfile,
         private readonly sequelize: Sequelize,
+        private readonly cache: CacheService,
     ) {}
 
-    listForStudent(studentId: number): Promise<StudentAvailability[]> {
-        return this.studentAvailabilityModel.findAll({
-            where: { studentId },
-            order: [['dayOfWeek', 'ASC'], ['startTime', 'ASC']],
-        });
+    async listForStudent(studentId: number): Promise<StudentAvailability[]> {
+        const slots = await this.cache.getOrSet(studentAvailabilityKey(studentId), async () => {
+            const rows = await this.studentAvailabilityModel.findAll({
+                where: { studentId },
+                order: [['dayOfWeek', 'ASC'], ['startTime', 'ASC']],
+            });
+            return rows.map((row) => row.get({ plain: true }));
+        }, 120, { module: 'students' });
+        return slots.map((slot) => this.studentAvailabilityModel.build(slot, { isNewRecord: false }));
     }
 
     async createCalendarSlot(studentId: number, data: StudentAvailabilityRegistrationDto): Promise<StudentAvailability> {
         return this.sequelize.transaction(async (transaction) => {
-            await this.profileModel.findOrCreate({
+            const [, profileCreated] = await this.profileModel.findOrCreate({
                 where: { userId: studentId },
                 defaults: { userId: studentId },
                 transaction,
@@ -46,11 +53,15 @@ export class StudentAvailabilityService {
                 lock: transaction.LOCK.UPDATE,
                 transaction,
             });
-            const [slot] = await this.studentAvailabilityModel.findOrCreate({
+            const [slot, created] = await this.studentAvailabilityModel.findOrCreate({
                 where: { studentId, ...data },
                 defaults: { studentId, ...data },
                 transaction,
             });
+            const keys: string[] = [];
+            if (created) keys.push(studentAvailabilityKey(studentId));
+            if (profileCreated) keys.push(studentDirectoryKey);
+            if (keys.length) transaction.afterCommit(() => this.cache.invalidate(...keys));
             return slot;
         });
     }
@@ -64,11 +75,14 @@ export class StudentAvailabilityService {
             where: { id, studentId },
             returning: true,
         });
+        if (slots.length) await this.cache.invalidate(studentAvailabilityKey(studentId));
         return slots[0] ?? null;
     }
 
     async deleteCalendarSlot(studentId: number, id: number): Promise<boolean> {
-        return (await this.studentAvailabilityModel.destroy({ where: { id, studentId } })) > 0;
+        const deleted = await this.studentAvailabilityModel.destroy({ where: { id, studentId } });
+        if (deleted) await this.cache.invalidate(studentAvailabilityKey(studentId));
+        return deleted > 0;
     }
 
 
@@ -76,12 +90,22 @@ export class StudentAvailabilityService {
         return this.studentAvailabilityModel.findByPk(id);
     }
 
-    create(data: StudentAvailabilityCreateDto, transaction?: Transaction): Promise<StudentAvailability> {
-        return this.studentAvailabilityModel.create(data, { transaction });
+    async create(data: StudentAvailabilityCreateDto, transaction?: Transaction): Promise<StudentAvailability> {
+        const slot = await this.studentAvailabilityModel.create(data, { transaction });
+        await this.invalidateSlots([slot], transaction);
+        return slot;
     }
 
-    bulkCreate(data: StudentAvailabilityCreateDto[], transaction?: Transaction): Promise<StudentAvailability[]> {
-        return this.studentAvailabilityModel.bulkCreate(data, { transaction })
+    async bulkCreate(data: StudentAvailabilityCreateDto[], transaction?: Transaction): Promise<StudentAvailability[]> {
+        const slots = await this.studentAvailabilityModel.bulkCreate(data, { transaction });
+        await this.invalidateSlots(slots, transaction);
+        return slots;
+    }
+
+    private async invalidateSlots(slots: StudentAvailability[], transaction?: Transaction) {
+        const keys = [...new Set(slots.map(({ studentId }) => studentAvailabilityKey(studentId)))];
+        if (transaction) transaction.afterCommit(() => this.cache.invalidate(...keys));
+        else await this.cache.invalidate(...keys);
     }
 
     async updateForStudent(
@@ -126,6 +150,7 @@ export class StudentAvailabilityService {
                 }
             }
 
+            transaction.afterCommit(() => this.cache.invalidate(studentAvailabilityKey(studentId)));
             if (overlapping.length === 0) {
                 return this.studentAvailabilityModel.create(
                     { ...data, studentId },
@@ -168,13 +193,17 @@ export class StudentAvailabilityService {
                 returning: true,
             },
         );
+        await this.invalidateSlots(availabilities);
         return availabilities[0] ?? null;
     }
 
     async delete(id: number): Promise<boolean> {
-        const deletedRows = await this.studentAvailabilityModel.destroy({
-            where: { id },
+        return this.sequelize.transaction(async (transaction) => {
+            const slot = await this.studentAvailabilityModel.findByPk(id, { transaction, lock: transaction.LOCK.UPDATE });
+            if (!slot) return false;
+            await slot.destroy({ transaction });
+            await this.invalidateSlots([slot], transaction);
+            return true;
         });
-        return deletedRows > 0;
     }
 }

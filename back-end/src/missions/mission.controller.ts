@@ -22,7 +22,7 @@ import {
 import { FilesInterceptor } from '@nestjs/platform-express';
 import z from 'zod';
 import { MissionApplicationsRepository } from '../mission-applications/mission-applications.repository.js';
-import { MissionsService } from './missions.service.js';
+import { missionPageSize, MissionsService } from './missions.service.js';
 import {
     paginationFilterSchema,
     type PaginationFilterDto,
@@ -37,6 +37,7 @@ import {
     type MissionUpdateDto,
     missionUpdateSchema,
 } from './dto/mission.dto.js';
+import { decodeCursor, encodeCursor } from '../pagination/cursor.js';
 import { Mission } from './mission.model.js';
 import { JwtAuthGuard } from '../auth/jwtAuth.guard.js';
 import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
@@ -78,18 +79,33 @@ export class MissionController {
     @Get('feed')
     @Header('Cache-Control', 'private, no-store')
     async getFeed(
-        @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number,
+        @Query('cursor') cursor: string | undefined,
         @CurrentUser() user: User,
         @Query({ schema: missionFeedSchema }) filters: MissionFeedDto = {},
     ) {
-        const data = await this.missionPage(page, undefined, filters);
+        const sort = filters.sort ?? 'recent';
+        const scope = JSON.stringify(['mission-feed', user.id, sort, filters.q, filters.city,
+            filters.postalCode, [...(filters.categories ?? [])].sort((a, b) => a - b)]);
+        const orderValue = sort.startsWith('price')
+            ? z.string().regex(/^-?\d{1,8}\.\d{2}$/)
+            : z.iso.datetime();
+        const boundary = decodeCursor(cursor, scope, z.object({
+            id: z.number().int().positive().max(2_147_483_647),
+            value: orderValue,
+        }), () => new BadRequestException('Curseur invalide'));
+        const { rows, hasMore } = await this.missionsService.findFeedPage(filters, boundary);
+        const last = rows.at(-1);
+        const nextCursor = hasMore && last ? encodeCursor(scope, {
+            id: last.mission.id, value: last.value,
+        }) : null;
+        const missions = await this.withAuthors(rows.map(({ mission }) => mission), true);
         const statuses = await this.applications.findStatusesByMissionIds(
             user.id,
-            data.missions.map(({ id }) => id),
+            missions.map(({ id }) => id),
         );
         return {
-            ...data,
-            missions: data.missions.map((mission) => ({
+            nextCursor,
+            missions: missions.map((mission) => ({
                 ...mission,
                 ownMission: mission.authorId === user.id,
                 applicationStatus: statuses.get(String(mission.id)) ?? null,
@@ -116,24 +132,30 @@ export class MissionController {
         const mission = await this.missionsService.findOne(id);
         if (!mission) throw new NotFoundException();
         const ownMission = mission.authorId === user.id;
-        const [missions, statuses] = await Promise.all([
+        const [missions, statuses, counts] = await Promise.all([
             this.withAuthors([mission], !ownMission),
             ownMission ? new Map() : this.applications.findStatusesByMissionIds(user.id, [id]),
+            ownMission ? this.applications.countByMissionIds([id]) : undefined,
         ]);
-        return { ...missions[0], ownMission, applicationStatus: statuses.get(String(id)) ?? null };
+        return {
+            ...missions[0], ownMission, applicationStatus: statuses.get(String(id)) ?? null,
+            ...(counts && { applicationCount: counts.get(id) ?? 0 }),
+        };
     }
 
-    private async missionPage(page: number, authorId?: number, filters: MissionFeedDto = {}) {
+    private async missionPage(page: number, authorId: number) {
         if (!Number.isSafeInteger(page) || page < 1 || page > 1_000_000) {
             throw new BadRequestException('Page invalide');
         }
-        const pageSize = 12;
+        const pageSize = missionPageSize;
         const { rows: missions, count: totalRecords } =
-            await (authorId === undefined
-                ? this.missionsService.findFeedPage(page, pageSize, filters)
-                : this.missionsService.findOwnedPage(authorId, page, pageSize));
+            await this.missionsService.findOwnedPage(authorId, page);
+        const [items, counts] = await Promise.all([
+            this.withAuthors(missions, false),
+            this.applications.countByMissionIds(missions.map(({ id }) => id)),
+        ]);
         return {
-            missions: await this.withAuthors(missions, authorId === undefined),
+            missions: items.map((item) => ({ ...item, applicationCount: counts.get(item.id) ?? 0 })),
             totalRecords,
             pageSize,
             hasNextPage: page * pageSize < totalRecords,

@@ -21,12 +21,13 @@ it('returns the latest message and unread count without exposing a photo key', a
     const sender = await helper.createUserSpec();
     const mission = await new MissionSpecHelper().createMissionSpec({ authorId: sender.id });
     const conversation = await Conversation.create({ missionId: mission.id });
+    const extraIds: string[] = [];
     const key = 'message-photos/45aed60e-0b0c-4c36-8a9a-e868317fbb20.png';
     const userId = String(recipient.id);
     const senderId = String(sender.id);
     const redis = module.get<Redis>(getRedisConnectionToken());
-    const recipientKey = `messaging:conversations:v2:${userId}`;
-    const senderKey = `messaging:conversations:v2:${senderId}`;
+    const recipientKey = `messaging:conversation-page:${userId}`;
+    const senderKey = `messaging:conversation-page:${senderId}`;
     const service = module.get(MessagingService);
     const socket = { data: { userId, expiresAt: Date.now() + 60_000 } } as Socket;
     try {
@@ -38,7 +39,17 @@ it('returns the latest message and unread count without exposing a photo key', a
         const latest = await Message.create({
             conversationId: conversation.id, senderId: sender.id, content: encodePhoto(key, 'Photo du lieu'),
         });
-        const result = await module.get(MessagingGateway).list(socket);
+        const gateway = module.get(MessagingGateway);
+        const firstPage = await gateway.history(socket, { conversationId: conversation.id, limit: 1 });
+        expect(firstPage.messages.map(({ id }) => id)).toEqual([latest.id]);
+        expect(firstPage.nextCursor).toEqual(expect.any(String));
+        const lastPage = await gateway.history(socket, {
+            conversationId: conversation.id, limit: 1, cursor: firstPage.nextCursor,
+        });
+        expect(lastPage.messages.map(({ content }) => content)).toEqual(['Premier message']);
+        expect(lastPage.nextCursor).toBeNull();
+
+        const result = await gateway.list(socket);
         const cached = result.conversations.find(({ id }) => id === conversation.id);
         expect(cached).toMatchObject({
             unreadCount: 2,
@@ -50,16 +61,19 @@ it('returns the latest message and unread count without exposing a photo key', a
             },
         });
         expect(JSON.stringify(cached)).not.toContain(key);
+        expect((await gateway.list(socket, { unreadOnly: true })).conversations.map(({ id }) => id))
+            .toEqual([conversation.id]);
+        expect((await service.list(senderId, { unreadOnly: true })).conversations).toEqual([]);
         expect(await redis.ttl(recipientKey)).toBeGreaterThanOrEqual(299);
         expect(await redis.ttl(recipientKey)).toBeLessThanOrEqual(300);
         await service.list(senderId);
         await Message.create({ conversationId: conversation.id, senderId, content: 'Écriture directe' });
         expect((await service.list(userId)).conversations[0]?.unreadCount).toBe(2);
-        const get = vi.spyOn(redis, 'get').mockRejectedValueOnce(new Error('Redis indisponible'));
+        const claim = vi.spyOn(redis, 'eval').mockRejectedValueOnce(new Error('Redis indisponible'));
         try {
             expect((await service.list(userId)).conversations[0]?.unreadCount).toBe(3);
         } finally {
-            get.mockRestore();
+            claim.mockRestore();
         }
 
         const { message } = await service.send(conversation.id, senderId, 'Dernier message');
@@ -69,9 +83,14 @@ it('returns the latest message and unread count without exposing a photo key', a
         await service.markRead(conversation.id, userId, message.id);
         expect(await redis.mget(recipientKey, senderKey)).toEqual([null, null]);
         expect((await service.list(userId)).conversations[0]?.unreadCount).toBe(0);
+        expect((await gateway.list(socket, { unreadOnly: true })).conversations).toEqual([]);
         expect((await service.list(senderId)).conversations[0]).toMatchObject({
             recipientLastReadMessageId: message.id,
         });
+
+        const afterRead = await redis.mget(recipientKey, senderKey);
+        expect(await service.markRead(conversation.id, userId, message.id)).toEqual([]);
+        expect(await redis.mget(recipientKey, senderKey)).toEqual(afterRead);
 
         await service.start(senderId, String(mission.id), userId, 'Nouveau partage');
         expect(await redis.mget(recipientKey, senderKey)).toEqual([null, null]);
@@ -80,8 +99,31 @@ it('returns the latest message and unread count without exposing a photo key', a
         await module.get(MissionsService).update(mission.id, { title: 'Mission modifiée' }, sender.id);
         expect(await redis.mget(recipientKey, senderKey)).toEqual([null, null]);
         expect((await service.list(userId)).conversations[0]).toMatchObject({ missionTitle: 'Mission modifiée' });
+        const extra = await Conversation.bulkCreate(Array.from({ length: 20 }, () => ({ missionId: mission.id })));
+        extraIds.push(...extra.map(({ id }) => id));
+        await ConversationParticipant.bulkCreate(extraIds.map((conversationId) => ({ conversationId, userId })));
+        const first = await gateway.list(socket, { missionIds: [String(mission.id)] });
+        expect(first.conversations).toHaveLength(20);
+        expect(first.conversations[0]?.id).toBe(conversation.id);
+        expect(first.nextCursor).toEqual(expect.any(String));
+        const last = await gateway.list(socket, { missionIds: [String(mission.id)], cursor: first.nextCursor });
+        expect(last.conversations.map(({ id }) => id)).toEqual([extraIds[0]]);
+        expect(last.nextCursor).toBeNull();
+        await redis.del(recipientKey);
+        const firstUnfiltered = await gateway.list(socket);
+        expect(firstUnfiltered.conversations).toHaveLength(20);
+        const cachedPage = await redis.get(recipientKey);
+        expect(JSON.parse(cachedPage!)).toMatchObject({ rows: expect.any(Array), hasMore: true });
+        expect(JSON.parse(cachedPage!).rows).toHaveLength(20);
+        await gateway.list(socket, { cursor: firstUnfiltered.nextCursor });
+        await gateway.list(socket, { search: sender.firstName });
+        expect(await redis.get(recipientKey)).toBe(cachedPage);
     } finally {
         await redis.del(recipientKey, senderKey);
+        if (extraIds.length) {
+            await ConversationParticipant.destroy({ where: { conversationId: extraIds }, force: true });
+            await Conversation.destroy({ where: { id: extraIds }, force: true });
+        }
         await ConversationParticipant.destroy({ where: { conversationId: conversation.id }, force: true });
         await Message.destroy({ where: { conversationId: conversation.id }, force: true });
         await conversation.destroy({ force: true });
@@ -95,20 +137,19 @@ it('does not refill an invalidated conversation key with an in-flight snapshot',
     const module = getTestingModule();
     const cache = module.get(CacheService);
     const key = `test:messaging:conversations:${crypto.randomUUID()}`;
-    const guarded = { protectInvalidation: true };
     const old = Promise.withResolvers<string>();
     const started = Promise.withResolvers<void>();
     const request = cache.getOrSet(key, () => {
         started.resolve();
         return old.promise;
-    }, 300, guarded);
+    }, 300);
     try {
         await started.promise;
         await cache.invalidate(key);
-        expect(await cache.getOrSet(key, async () => 'new', 300, guarded)).toBe('new');
+        expect(await cache.getOrSet(key, async () => 'new', 300)).toBe('new');
         old.resolve('old');
         expect(await request).toBe('old');
-        expect(await cache.getOrSet(key, async () => 'unexpected', 300, guarded)).toBe('new');
+        expect(await cache.getOrSet(key, async () => 'unexpected', 300)).toBe('new');
     } finally {
         old.resolve('old');
         await request;

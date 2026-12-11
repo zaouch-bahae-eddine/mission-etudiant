@@ -1,6 +1,7 @@
 import { type INestApplication } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import request from 'supertest';
+import { CacheService } from '../../cache/cache.service.js';
 import { s3ManagerService } from '../../s3/s3-manager.service.js';
 import { getTestingModule } from '../../test/setup.js';
 import { UserSpecHelper } from '../../users/tests/user-spec-helper.js';
@@ -9,6 +10,7 @@ import { MissionImage } from '../mission-image.model.js';
 import { MAX_MISSION_IMAGE_BYTES } from '../mission-images.service.js';
 import { Mission } from '../mission.model.js';
 import { MissionCategory } from '../mission-category.model.js';
+import { missionCategoriesListKey } from '../mission-categories.repository.js';
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aLfsAAAAASUVORK5CYII=', 'base64');
 const jpeg = Buffer.from('ffd8ffe000104a46494600010100000100010000ffd9', 'hex');
@@ -70,9 +72,11 @@ describe('Mission images (HTTP and PostgreSQL)', () => {
         const other = await userHelper.createUserSpec();
         const { http, bearer } = client();
         const token = bearer(owner.id);
+        const cache = getTestingModule().get(CacheService);
         const category = await MissionCategory.create({ name: `Catégorie test ${owner.id}` });
         const editedCategory = await MissionCategory.create({ name: `Catégorie modifiée ${owner.id}` });
         try {
+            await cache.invalidate(missionCategoriesListKey);
             await http.get('/categories').expect(200).expect(({ body }) =>
                 expect(body).toContainEqual({ id: category.id, name: category.name }));
             await http.post('/missions').auth(token, { type: 'bearer' })
@@ -122,6 +126,7 @@ describe('Mission images (HTTP and PostgreSQL)', () => {
             await cleanUsers([owner.id, other.id]);
             await category.destroy();
             await editedCategory.destroy();
+            await cache.invalidate(missionCategoriesListKey);
         }
     });
 

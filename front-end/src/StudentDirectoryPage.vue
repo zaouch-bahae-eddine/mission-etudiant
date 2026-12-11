@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PageHeader from "./components/PageHeader.vue";
 import { computed, ref, watch } from "vue";
 import { PhArrowLeft, PhArrowRight } from "@phosphor-icons/vue";
 import { RouterLink, useRoute } from "vue-router";
@@ -36,16 +37,14 @@ watch(page, async (currentPage, _, onCleanup) => {
       <RouterLink class="inline-flex w-fit items-center gap-2 rounded-sm text-sm font-semibold text-violet-800 hover:underline" :to="{ name: Routes.HOME.name }">
         <PhArrowLeft class="size-4 shrink-0" aria-hidden="true" /> Retour à l’accueil
       </RouterLink>
-      <header class="rounded-3xl border border-violet-200 bg-linear-to-br from-violet-100 to-white p-6 sm:p-9">
-        <h1 class="text-3xl font-bold tracking-tight sm:text-4xl">Profils étudiants</h1>
-      </header>
+      <PageHeader title="Profils étudiants" :show-mascot="false" />
 
       <Message v-if="error" severity="error">{{ error }}</Message>
       <template v-else-if="directory">
         <ul v-if="directory.students.length" class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <li v-for="student in directory.students" :key="student.id" class="min-w-0">
             <RouterLink
-              class="group grid h-full gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-violet-300 hover:bg-violet-50/40 focus-visible:outline-2 focus-visible:outline-violet-800"
+              class="group grid h-full gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm hover:border-violet-300 hover:bg-violet-50/40 focus-visible:outline-2 focus-visible:outline-violet-800"
               :to="{ name: Routes.PUBLIC_STUDENT.name, params: { id: student.id }, query: page > 1 ? { page } : {} }"
             >
               <div class="flex items-center gap-3">

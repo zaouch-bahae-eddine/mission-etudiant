@@ -10,6 +10,8 @@ import {
     Query,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/sequelize';
+import { CacheService } from '../cache/cache.service.js';
+import { studentDirectoryKey } from './student-cache-keys.js';
 import { User } from '../users/user.model.js';
 import { UsersService } from '../users/users.service.js';
 import { MissionsService } from '../missions/missions.service.js';
@@ -37,6 +39,7 @@ export class PublicStudentController {
         private readonly verifications: StudentVerificationRepository,
         private readonly missionsService: MissionsService,
         private readonly reviews: ReviewsRepository,
+        private readonly cache: CacheService,
     ) {}
 
     @Get()
@@ -45,15 +48,21 @@ export class PublicStudentController {
         if (!Number.isSafeInteger(page) || page < 1 || page > 1_000_000) {
             throw new BadRequestException('Page invalide');
         }
-        const { rows: profiles, count: totalRecords } = await this.profiles.findAndCountAll({
-            attributes: ['userId', 'university', 'studentField', 'hourly_rate', 'isAvailable'],
-            include: [publicAccount],
-            order: [['userId', 'DESC']],
-            offset: (page - 1) * pageSize,
-            limit: pageSize,
-        });
+        const load = async () => {
+            const { rows, count } = await this.profiles.findAndCountAll({
+                attributes: ['userId', 'university', 'studentField', 'hourly_rate', 'isAvailable'],
+                include: [publicAccount],
+                order: [['userId', 'DESC']],
+                offset: (page - 1) * pageSize,
+                limit: pageSize,
+            });
+            return { profiles: rows.map((profile) => this.previewData(profile)), totalRecords: count };
+        };
+        const { profiles, totalRecords } = page === 1
+            ? await this.cache.getOrSet(studentDirectoryKey, load, 60, { module: 'students' })
+            : await load();
         return {
-            students: await Promise.all(profiles.map((profile) => this.preview(profile))),
+            students: await Promise.all(profiles.map((profile) => this.withAvatar(profile))),
             totalRecords,
             pageSize,
             hasNextPage: page * pageSize < totalRecords,
@@ -69,12 +78,13 @@ export class PublicStudentController {
         const profile = await this.profiles.findByPk(id, { include: [publicAccount] });
         if (!profile) throw new NotFoundException();
 
-        const [preview, skills, availability, status, reviews] = await Promise.all([
-            this.preview(profile),
+        const [preview, skills, availability, status, reviewPage, reviewSummary] = await Promise.all([
+            this.withAvatar(this.previewData(profile)),
             this.skillsService.listSkills(id),
             this.availabilityService.listForStudent(id),
             this.verifications.findLatestStatusByUserId(id),
             this.reviews.findPublic(id),
+            this.reviews.publicSummary(id),
         ]);
         return {
             ...preview,
@@ -85,7 +95,9 @@ export class PublicStudentController {
             hasVehicle: profile.hasVehicle,
             travelRadiusKm: profile.travel_radius_km,
             verified: status === 'VERIFIED',
-            reviews,
+            reviews: reviewPage.reviews,
+            reviewsNextCursor: reviewPage.nextCursor,
+            reviewSummary,
             skills: skills.map(({ id, name }) => ({ id: Number(id), name })),
             availability: availability.map(({ id, dayOfWeek, startTime, endTime }) => ({
                 id: Number(id), dayOfWeek, startTime, endTime,
@@ -106,7 +118,9 @@ export class PublicStudentController {
         if (!await this.profiles.findByPk(id, { attributes: ['userId'], include: [publicAccount] })) {
             throw new NotFoundException();
         }
-        const { rows, count } = await this.missionsService.findPage(page, pageSize, id);
+        const { rows, count } = page === 1
+            ? await this.missionsService.findOwnedPage(id, page, pageSize)
+            : await this.missionsService.findPage(page, pageSize, id);
         return {
             missions: rows.map(({ id, title, description, location, datetime, price, categoryId }) => ({
                 id, title, description, location, datetime, price, categoryId,
@@ -116,18 +130,22 @@ export class PublicStudentController {
         };
     }
 
-    private async preview(profile: StudentProfile) {
+    private previewData(profile: StudentProfile) {
         const { firstName, lastName, avatarKey, city } = profile.user;
         const initial = Array.from(lastName?.trim() ?? '')[0];
         return {
             id: profile.userId,
             name: [firstName?.trim(), initial ? initial.toUpperCase() + '.' : ''].filter(Boolean).join(' '),
             city,
-            avatarUrl: await this.usersService.getAvatarUrl(avatarKey).catch(() => null),
+            avatarKey,
             university: profile.university,
             studyField: profile.studentField,
             hourlyRate: profile.hourly_rate,
             isAvailable: profile.isAvailable,
         };
+    }
+
+    private async withAvatar({ avatarKey, ...profile }: ReturnType<PublicStudentController['previewData']>) {
+        return { ...profile, avatarUrl: await this.usersService.getAvatarUrl(avatarKey).catch(() => null) };
     }
 }

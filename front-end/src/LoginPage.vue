@@ -8,6 +8,7 @@ import InputText from "primevue/inputtext";
 import Message from "primevue/message";
 import Password from "primevue/password";
 import GoogleSignIn from "./GoogleSignIn.vue";
+import PageHeader from "./components/PageHeader.vue";
 import { useSessionStore } from "./stores/session";
 import { Routes } from "./router";
 
@@ -67,16 +68,14 @@ function signOut() {
 </script>
 
 <template>
-  <main class="grid min-h-screen place-items-center bg-gray-900 px-5 py-12">
+  <main class="grid min-h-screen place-items-center bg-violet-50/60 px-5 py-12">
     <div class="w-full max-w-md">
       <RouterLink class="mb-5 inline-flex items-center gap-2 font-semibold text-violet-800 hover:underline" to="/">
         <PhArrowLeft class="size-4 shrink-0" aria-hidden="true" /> Retour à l’accueil
       </RouterLink>
 
+      <PageHeader title="Connexion" :show-mascot="false" class="mb-4" />
       <Card>
-        <template #title>
-          <h1>Connexion</h1>
-        </template>
         <template #content>
           <div v-if="sessionStore.session" class="grid justify-items-start gap-4">
             <Message severity="success">
