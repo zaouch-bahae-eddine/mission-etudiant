@@ -6,6 +6,7 @@ export type Conversation = {
   id: string;
   missionId: string;
   missionTitle: string;
+  missionCategoryId?: number | null;
   missionDescription: string;
   missionLocation: string;
   missionDatetime: string;
@@ -18,6 +19,7 @@ export type Conversation = {
   recipientLastReadMessageId: string | null;
   lastReadMessageId: string | null;
   unreadCount: number;
+  lastMessage?: ChatMessage | null;
 };
 
 export type ReadReceipt = { conversationId: string; messageId: string; userId: string };
@@ -39,8 +41,10 @@ export type ChatMessage = {
     | (SharedLocation & { type: "location"; text?: string });
 };
 
+export type ConversationList = { userId: string; conversations: Conversation[] };
+
 type Requests = {
-  "conversation:list": [Record<string, never>, { userId: string; conversations: Conversation[] }];
+  "conversation:list": [Record<string, never>, ConversationList];
   "conversation:start": [{ missionId: string; recipientId?: string; content?: string }, { conversation: { id: string } }];
   "message:send": [{ conversationId: string; content?: string; photo?: ArrayBuffer; location?: SharedLocation }, { message: ChatMessage }];
   "message:history": [{ conversationId: string; beforeId?: string; limit: number }, { messages: ChatMessage[] }];
@@ -111,8 +115,10 @@ export function useMessagingSocket() {
 
   async function request<Event extends keyof Requests>(event: Event, data: Requests[Event][0]): Promise<Requests[Event][1]> {
     if (!socket.connected) throw new Error("La messagerie est déconnectée.");
+    const account = session.session;
     const timeout = event === "message:send" && "photo" in data && data.photo ? 20000 : 7000;
     const result = await socket.timeout(timeout).emitWithAck(event, data);
+    if (!active || session.session !== account) throw new Error("La session de messagerie a changé.");
     if (!result || result.error) throw new Error(result?.error || "La messagerie est indisponible.");
     return result;
   }

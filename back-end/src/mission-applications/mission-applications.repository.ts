@@ -28,6 +28,8 @@ type ApplicationListItem = Pick<
 > & { createdAt: string; updatedAt: string };
 
 const cachePrefix = 'mission_applications:';
+const userApplicationsTtl = 24 * 60 * 60;
+const missionApplicationsTtl = 300;
 
 function toListItem({
     id,
@@ -101,7 +103,7 @@ export class MissionApplicationsRepository {
                 order: [['id', 'DESC']],
             });
             return rows.map(toListItem);
-        });
+        }, userApplicationsTtl, { protectInvalidation: true });
     }
 
     async findMineWithMissionTitle(userId: number) {
@@ -109,7 +111,7 @@ export class MissionApplicationsRepository {
         if (!applications.length) return [];
 
         const missions = await this.missions.findAll({
-            attributes: ['id', 'title', 'description', 'location', 'datetime', 'price', 'authorId', 'deletedAt'],
+            attributes: ['id', 'title', 'description', 'location', 'datetime', 'price', 'authorId', 'deletedAt', 'categoryId'],
             where: { id: applications.map(({ missionId }) => missionId) },
             paranoid: false,
         });
@@ -121,6 +123,7 @@ export class MissionApplicationsRepository {
             return {
                 ...application,
                 missionTitle: mission?.title ?? null,
+                missionCategoryId: mission?.categoryId ?? null,
                 mission: mission && !mission.deletedAt ? {
                     id: Number(mission.id),
                     title: mission.title,
@@ -129,6 +132,7 @@ export class MissionApplicationsRepository {
                     datetime: mission.datetime,
                     price: mission.price,
                     authorId: mission.authorId,
+                    categoryId: mission.categoryId,
                     authorName: author?.name ?? null,
                     authorAvatarUrl: author?.avatarUrl ?? null,
                     authorHasPublicProfile: author?.hasPublicProfile ?? false,
@@ -197,7 +201,7 @@ export class MissionApplicationsRepository {
                 order: [['id', 'DESC']],
             });
             return rows.map(toListItem);
-        });
+        }, missionApplicationsTtl, { protectInvalidation: true });
     }
 
     decide(

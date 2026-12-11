@@ -1,7 +1,15 @@
+<script lang="ts">
+const feedScrollBySession = new WeakMap<object, {
+  query: string;
+  top: number;
+  anchor?: { id: string; offset: number };
+}>();
+</script>
+
 <script setup lang="ts">
-import { PhArrowsClockwise, PhMagnifyingGlass, PhPaperPlaneRight, PhTrash, PhX } from "@phosphor-icons/vue";
-import { computed, reactive, ref, watch } from "vue";
-import { useRoute, useRouter } from "vue-router";
+import { PhArrowUp, PhArrowsClockwise, PhCheck, PhMagnifyingGlass, PhPaperPlaneRight, PhTrash, PhX } from "@phosphor-icons/vue";
+import { computed, nextTick, reactive, ref, watch } from "vue";
+import { onBeforeRouteLeave, useRoute, useRouter } from "vue-router";
 import Badge from "primevue/badge";
 import Button from "primevue/button";
 import Dialog from "primevue/dialog";
@@ -21,10 +29,18 @@ import MissionAuthor from "./components/MissionAuthor.vue";
 import MissionCandidates from "./components/MissionCandidates.vue";
 import MissionContact from "./components/MissionContact.vue";
 import MissionCreationForm from "./components/MissionCreationForm.vue";
+import MissionGallery from "./components/MissionGallery.vue";
+import MissionFeedFiltersForm from "./components/MissionFeedFilters.vue";
+import MissionCategoryLabel from "./components/MissionCategoryLabel.vue";
+import MissionCardImage from "./components/MissionCardImage.vue";
 import MissionSchedule from "./components/MissionSchedule.vue";
 import RoutePaginator from "./components/RoutePaginator.vue";
+import ReviewForm from "./components/ReviewForm.vue";
 import { applicationStatuses as statuses, type ApplicationStatus } from "./missionApplications";
 import { useMessagingSocket } from "./messaging";
+import type { MissionImage } from "./missionImages";
+import { missionFeedFilterQuery, readMissionFeedFilters, type MissionFeedFilters } from "./missionFeedFilters";
+import { fetchEligibleReviews, type ReviewTarget } from "./reviews";
 import { Routes } from "./router";
 import { useSessionStore } from "./stores/session";
 
@@ -39,14 +55,18 @@ type Mission = {
   authorId: number;
   authorAvatarUrl: string | null;
   authorHasPublicProfile: boolean;
+  status?: "OPEN" | "ASSIGNED" | "IN_PROGRESS" | "COMPLETED" | "CANCELLED";
   ownMission?: boolean;
   applicationStatus?: ApplicationStatus | null;
+  images?: MissionImage[];
+  categoryId?: number | null;
 };
-type Application = { id: string; missionId: string; missionTitle: string | null; mission: Mission | null; createdAt: string; status: ApplicationStatus };
+type Application = { id: string; missionId: string; missionTitle: string | null; missionCategoryId?: number | null; mission: Mission | null; createdAt: string; status: ApplicationStatus };
 type MissionPage = { missions: Mission[]; totalRecords: number; pageSize: number };
 type Workspace = "feed" | "detail" | "myMissions" | "applications";
 
 const props = defineProps<{ workspace: Workspace }>();
+defineSlots<{ "mission-content"?: (props: { mission: Mission }) => unknown }>();
 const sections = {
   feed: { title: "Trouver une mission", empty: "Aucune mission à afficher." },
   detail: { title: "Détails de la mission", empty: "Cette mission n’est plus disponible." },
@@ -54,6 +74,35 @@ const sections = {
   applications: { title: "Mes candidatures", empty: "Tu n’as encore envoyé aucune candidature." },
 };
 const sessionStore = useSessionStore();
+const reviewTargets = ref<ReviewTarget[]>([]);
+const reviewVersion = ref(0);
+const eligibleRecipients = computed(() => {
+  const byMission = new Map<number, number[]>();
+  for (const { missionId, reviewedUserId } of reviewTargets.value) {
+    const recipients = byMission.get(missionId) ?? [];
+    recipients.push(reviewedUserId);
+    byMission.set(missionId, recipients);
+  }
+  return byMission;
+});
+
+watch([() => props.workspace, () => sessionStore.session, reviewVersion], async ([workspace, session], _, onCleanup) => {
+  reviewTargets.value = [];
+  if (!session || (workspace !== "myMissions" && workspace !== "applications")) return;
+  const request = new AbortController();
+  onCleanup(() => request.abort());
+  try {
+    const targets = await fetchEligibleReviews(request.signal);
+    if (!request.signal.aborted) reviewTargets.value = targets;
+  } catch {
+    // Eligibility must be confirmed by the API before showing the form.
+  }
+}, { immediate: true });
+
+function reviewClosed(missionId: number) {
+  reviewTargets.value = reviewTargets.value.filter((target) => target.missionId !== missionId);
+}
+
 const toast = useToast();
 const route = useRoute();
 const router = useRouter();
@@ -121,6 +170,58 @@ const requestedPage = computed(() => {
   return Number.isInteger(value) && value >= 1 && value <= 1_000_000 ? value : 1;
 });
 const page = computed(() => props.workspace === "feed" || props.workspace === "myMissions" ? requestedPage.value : 1);
+const feedFilters = computed(() => readMissionFeedFilters(route.query));
+const feedNavigationQuery = computed(() => ({
+  ...missionFeedFilterQuery(feedFilters.value),
+  page: requestedPage.value > 1 ? requestedPage.value : undefined,
+}));
+const fromFeed = computed(() => route.query.fromFeed === "1");
+const showBackToTop = ref(false);
+const missionList = ref<HTMLUListElement>();
+
+watch(() => props.workspace, (workspace, _, onCleanup) => {
+  if (workspace !== "feed") {
+    showBackToTop.value = false;
+    return;
+  }
+  const update = () => { showBackToTop.value = window.scrollY > 320; };
+  update();
+  window.addEventListener("scroll", update, { passive: true });
+  onCleanup(() => window.removeEventListener("scroll", update));
+}, { immediate: true });
+
+function scrollToTop() {
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  window.scrollTo({ top: 0, behavior: reducedMotion ? "instant" : "smooth" });
+}
+const feedSearch = computed(() => {
+  if (props.workspace !== "feed") return "";
+  const params = new URLSearchParams({ page: String(page.value) });
+  for (const [key, value] of Object.entries(missionFeedFilterQuery(feedFilters.value))) {
+    if (value) params.set(key, value);
+  }
+  return params.toString();
+});
+
+onBeforeRouteLeave((to) => {
+  const session = sessionStore.session;
+  if (session && props.workspace === "feed" && to.name === Routes.MISSION_DETAILS.name
+    && to.query.fromFeed === "1") {
+    const visibleCard = Array.from(missionList.value?.children ?? []).find((card) =>
+      card.getBoundingClientRect().bottom > 0);
+    feedScrollBySession.set(session, {
+      query: feedSearch.value,
+      top: window.scrollY,
+      anchor: visibleCard?.id && visibleCard.getBoundingClientRect().top < window.innerHeight
+        ? { id: visibleCard.id, offset: visibleCard.getBoundingClientRect().top }
+        : undefined,
+    });
+  }
+});
+
+function applyFeedFilters(filters: MissionFeedFilters) {
+  void router.push({ query: { ...route.query, ...missionFeedFilterQuery(filters), page: undefined } });
+}
 const missionPage = ref<MissionPage>();
 const applications = ref<Application[]>();
 const applicationTitle = ref("");
@@ -153,13 +254,15 @@ const deleteOpen = ref(false);
 const deleting = ref(false);
 const deleteError = ref("");
 const listVersion = ref(0);
+const completing = reactive(new Set<number>());
+const completionErrors = reactive(new Map<number, string>());
 const applying = reactive(new Set<number>());
 const alreadyApplied = reactive(new Set<number>());
 const applicationErrors = reactive(new Map<number, string>());
 const dateFormat = new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium", timeZone: "Europe/Paris" });
 const euro = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", minimumFractionDigits: 0 });
 
-watch([() => props.workspace, page, listVersion, focusedMission], async ([workspace, currentPage, , missionId], _, onCleanup) => {
+watch([() => props.workspace, page, listVersion, focusedMission, feedSearch], async ([workspace, currentPage, , missionId, feedQuery], _, onCleanup) => {
   missionPage.value = undefined;
   applications.value = undefined;
   error.value = "";
@@ -168,10 +271,11 @@ watch([() => props.workspace, page, listVersion, focusedMission], async ([worksp
     return;
   }
   const request = new AbortController();
+  const session = sessionStore.session;
   onCleanup(() => request.abort());
   const apiPath = missionId ? `api/mission/${missionId}`
     : workspace === "applications" ? "api/mission-applications/me"
-      : `api/mission/${workspace === "feed" ? "feed" : "me"}?page=${currentPage}`;
+      : workspace === "feed" ? `api/mission/feed?${feedQuery}` : `api/mission/me?page=${currentPage}`;
 
   try {
     const response = await sessionStore.fetchAuthenticated(apiPath, { signal: request.signal });
@@ -187,7 +291,12 @@ watch([() => props.workspace, page, listVersion, focusedMission], async ([worksp
       const mission: Mission = data;
       if (workspace === "detail" && mission.ownMission) {
         await router.replace({
-          name: Routes.MY_MISSIONS.name, query: { mission: missionId, conversation: sourceConversation.value },
+          name: Routes.MY_MISSIONS.name,
+          query: {
+            ...(fromFeed.value ? { ...feedNavigationQuery.value, fromFeed: "1" } : {}),
+            mission: missionId,
+            conversation: sourceConversation.value,
+          },
         });
         return;
       }
@@ -197,7 +306,20 @@ watch([() => props.workspace, page, listVersion, focusedMission], async ([worksp
       }
       missionPage.value = { missions: [mission], totalRecords: 1, pageSize: 1 };
     } else if (workspace === "applications") applications.value = data;
-    else missionPage.value = data;
+    else {
+      missionPage.value = data;
+      const savedScroll = workspace === "feed" && session ? feedScrollBySession.get(session) : undefined;
+      if (savedScroll?.query === feedQuery && session) {
+        await nextTick();
+        if (request.signal.aborted || sessionStore.session !== session) return;
+        const anchor = savedScroll.anchor && document.getElementById(savedScroll.anchor.id);
+        const top = anchor && savedScroll.anchor
+          ? window.scrollY + anchor.getBoundingClientRect().top - savedScroll.anchor.offset
+          : savedScroll.top;
+        window.scrollTo({ top, behavior: "instant" });
+        feedScrollBySession.delete(session);
+      }
+    }
   } catch {
     if (!request.signal.aborted) error.value = "Impossible de charger cette page.";
   }
@@ -213,6 +335,38 @@ function missionCreated() {
 function missionUpdated() {
   toast.add({ severity: "success", summary: "Mission modifiée.", life: 3500 });
   listVersion.value += 1;
+}
+
+function canComplete(mission: Mission) {
+  return mission.status === "OPEN" || mission.status === "ASSIGNED" || mission.status === "IN_PROGRESS";
+}
+
+async function completeMission(mission: Mission) {
+  const { id } = mission;
+  if (!canComplete(mission) || completing.has(id)) return;
+  completing.add(id);
+  completionErrors.delete(id);
+  try {
+    const response = await sessionStore.fetchAuthenticated(`api/mission/${id}/status`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status: "COMPLETED" }),
+    });
+    if (!response || response.status === 401) return;
+    if (response.status === 404) {
+      completionErrors.set(id, "Cette mission n’est plus disponible.");
+      return;
+    }
+    if (!response.ok) throw new Error();
+    const currentMission = missionPage.value?.missions.find((item) => item.id === id);
+    if (currentMission) currentMission.status = "COMPLETED";
+    reviewVersion.value++;
+    toast.add({ severity: "success", summary: "Mission terminée.", life: 3500 });
+  } catch {
+    completionErrors.set(id, "Impossible de terminer la mission. Réessaie.");
+  } finally {
+    completing.delete(id);
+  }
 }
 
 function confirmDelete(mission: Mission) {
@@ -278,6 +432,11 @@ async function apply(mission: Mission) {
 
 <template>
   <main class="px-5 py-10 text-slate-950 sm:px-8 sm:py-14">
+    <div v-if="showBackToTop" class="fixed right-6 bottom-6 z-20 hidden lg:block">
+      <Button type="button" aria-label="Retour en haut" title="Retour en haut" rounded class="shadow-md" @click="scrollToTop">
+        <template #icon><PhArrowUp class="size-5" aria-hidden="true" /></template>
+      </Button>
+    </div>
     <Toast :breakpoints="{ '480px': { width: 'calc(100vw - 2rem)', right: '1rem' } }" />
     <div class="mx-auto grid max-w-[896px] gap-6">
       <PageHeader v-if="workspace === 'feed'" :title="sections.feed.title" />
@@ -297,13 +456,18 @@ async function apply(mission: Mission) {
       <div v-if="workspace === 'myMissions'" class="flex justify-end">
         <MissionCreationForm @saved="missionCreated" />
       </div>
+      <MissionFeedFiltersForm v-if="workspace === 'feed'" :filters="feedFilters" @apply="applyFeedFilters" />
       <nav v-if="focusedMission" aria-label="Retour" class="flex flex-wrap gap-4 text-sm font-semibold text-violet-800">
         <RouterLink v-if="sourceConversation" :to="{ name: Routes.MESSAGES.name, query: { conversation: sourceConversation } }" class="hover:underline">
           ← Retour à la conversation
         </RouterLink>
-        <RouterLink :to="{ name: workspace === 'myMissions' ? Routes.MY_MISSIONS.name : Routes.MISSIONS.name }" class="hover:underline">
-          {{ workspace === 'myMissions' ? 'Toutes mes missions' : 'Fil des missions' }}
+        <RouterLink v-if="workspace === 'myMissions'" :to="{ name: Routes.MY_MISSIONS.name }" class="hover:underline">
+          Toutes mes missions
         </RouterLink>
+        <RouterLink
+          v-if="workspace === 'detail' || fromFeed"
+          :to="{ name: Routes.MISSIONS.name, query: fromFeed ? feedNavigationQuery : {} }" class="hover:underline"
+        >Fil des missions</RouterLink>
       </nav>
       <div v-if="canContact && (contactError || messaging.connectionError.value)" class="grid justify-items-start gap-2">
         <Message severity="error">{{ contactError || messaging.connectionError.value }}</Message>
@@ -316,21 +480,64 @@ async function apply(mission: Mission) {
       </div>
       <Message v-if="error" severity="error">{{ error }}</Message>
       <template v-else-if="missionPage">
-        <ul v-if="missionPage.missions.length" class="grid gap-3">
-          <li v-for="mission in missionPage.missions" :key="mission.id" class="grid gap-3 rounded-2xl border border-slate-200 bg-white p-5">
-            <div class="flex flex-wrap items-baseline justify-between gap-2">
-              <h2 class="break-words text-lg font-bold">{{ mission.title }}</h2>
-              <span class="inline-flex rounded-full border border-emerald-200 bg-emerald-100 px-2.5 py-0.5 text-sm font-semibold text-emerald-900">{{ euro.format(Number(mission.price)) }}</span>
-            </div>
-            <MissionSchedule :location="mission.location" :datetime="mission.datetime" />
-            <p class="whitespace-pre-wrap break-words text-sm text-slate-700">{{ mission.description }}</p>
+        <ul v-if="missionPage.missions.length" ref="missionList" class="grid gap-3">
+          <li v-for="mission in missionPage.missions" :id="`mission-card-${mission.id}`" :key="mission.id"
+            class="grid gap-3 rounded-2xl border border-slate-200 bg-white p-5">
+            <slot name="mission-content" :mission="mission">
+              <div v-if="workspace === 'feed'" class="grid grid-cols-[minmax(4rem,28%)_minmax(0,1fr)] gap-3 sm:grid-cols-[minmax(0,12rem)_minmax(0,1fr)] sm:gap-5">
+                <MissionCardImage
+                  :category-id="mission.categoryId"
+                  :image-url="mission.images?.find(({ position }) => position === 0)?.url"
+                />
+                <div class="flex min-w-0 flex-col gap-3">
+                  <header class="grid gap-1">
+                    <h2 class="wrap-anywhere text-lg font-bold">
+                      <RouterLink
+                        :to="{ name: Routes.MISSION_DETAILS.name, params: { id: mission.id }, query: { ...feedNavigationQuery, fromFeed: '1' } }"
+                        class="text-violet-900 hover:underline"
+                      >
+                        {{ mission.title }}
+                      </RouterLink>
+                    </h2>
+                    <MissionSchedule :location="mission.location" :datetime="mission.datetime" />
+                  </header>
+                  <p class="line-clamp-2 wrap-anywhere text-sm text-slate-700">{{ mission.description }}</p>
+                  <div class="mt-auto flex items-end justify-between gap-2">
+                    <MissionCategoryLabel :category-id="mission.categoryId" />
+                    <span class="shrink-0 rounded-full border border-emerald-200 bg-emerald-100 px-2.5 py-0.5 text-sm font-semibold text-emerald-900">{{ euro.format(Number(mission.price)) }}</span>
+                  </div>
+                </div>
+              </div>
+              <template v-else>
+                <div class="flex flex-wrap items-baseline justify-between gap-2">
+                  <h2 class="break-words text-lg font-bold">{{ mission.title }}</h2>
+                  <span class="inline-flex rounded-full border border-emerald-200 bg-emerald-100 px-2.5 py-0.5 text-sm font-semibold text-emerald-900">{{ euro.format(Number(mission.price)) }}</span>
+                </div>
+                <MissionCategoryLabel :category-id="mission.categoryId" />
+                <MissionSchedule :location="mission.location" :datetime="mission.datetime" />
+                <MissionGallery v-if="focusedMission && workspace === 'myMissions'" :images="mission.images ?? []" />
+                <p class="whitespace-pre-wrap break-words text-sm text-slate-700">{{ mission.description }}</p>
+              </template>
+            </slot>
             <div v-if="workspace === 'myMissions'" class="flex flex-wrap justify-end gap-2">
-              <MissionCreationForm :mission="mission" @saved="missionUpdated" />
+              <Badge v-if="mission.status === 'COMPLETED'" value="Terminée" severity="success" class="self-center" />
+              <Button
+                v-else-if="canComplete(mission)" label="Marquer comme terminée" severity="success" outlined
+                :loading="completing.has(mission.id)" @click="completeMission(mission)"
+              >
+                <template #icon><PhCheck class="size-4 shrink-0" aria-hidden="true" /></template>
+              </Button>
+              <MissionCreationForm :mission="mission" @saved="missionUpdated" @changed="listVersion++" />
               <Button label="Supprimer" severity="danger" outlined @click="confirmDelete(mission)">
                 <template #icon><PhTrash class="size-4 shrink-0" aria-hidden="true" /></template>
               </Button>
             </div>
-            <MissionCandidates v-if="workspace === 'myMissions'" :mission-id="mission.id" />
+            <Message v-if="completionErrors.has(mission.id)" severity="error">{{ completionErrors.get(mission.id) }}</Message>
+            <MissionCandidates
+              v-if="workspace === 'myMissions'" :mission-id="mission.id"
+              :reviewed-user-ids="eligibleRecipients.get(mission.id) ?? []"
+              @review-closed="reviewClosed(mission.id)" @decision-changed="reviewVersion++"
+            />
             <div v-if="canContact" class="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-3">
               <MissionAuthor
                 :id="mission.authorId"
@@ -351,7 +558,7 @@ async function apply(mission: Mission) {
                   :severity="statuses[mission.applicationStatus].tone"
                 />
                 <Badge v-else-if="alreadyApplied.has(mission.id)" value="Candidature déjà envoyée" severity="info" />
-                <span v-else-if="mission.ownMission" class="text-sm font-semibold text-slate-600">Ta mission</span>
+                <span v-else-if="mission.ownMission" class="text-sm font-semibold text-slate-600">Ma mission</span>
                 <Button v-else label="Postuler" size="small" :loading="applying.has(mission.id)" @click="apply(mission)">
                   <template #icon><PhPaperPlaneRight class="size-4 shrink-0" aria-hidden="true" /></template>
                 </Button>
@@ -403,6 +610,7 @@ async function apply(mission: Mission) {
                     </div>
                     <Badge :value="statuses[application.status]?.label ?? application.status" :severity="statuses[application.status]?.tone ?? 'secondary'" />
                   </div>
+                  <MissionCategoryLabel :category-id="application.missionCategoryId ?? application.mission?.categoryId" />
                   <template v-if="application.mission">
                     <div class="flex flex-wrap items-baseline justify-between gap-2">
                       <MissionSchedule :location="application.mission.location" :datetime="application.mission.datetime" />
@@ -419,6 +627,12 @@ async function apply(mission: Mission) {
                         :recipient-id="application.mission.authorId" :recipient-name="application.mission.authorName"
                         :conversation-id="conversationIds.get(contactKey(application.mission.id, application.mission.authorId))"
                         @started="conversationStarted(application.mission, $event)"
+                      />
+                      <ReviewForm
+                        v-if="application.status === 'ACCEPTED' && eligibleRecipients.get(application.mission.id)?.includes(application.mission.authorId)"
+                        :mission-id="application.mission.id" :reviewed-user-id="application.mission.authorId"
+                        :recipient-name="application.mission.authorName"
+                        @saved="reviewClosed(application.mission.id)" @unavailable="reviewClosed(application.mission.id)"
                       />
                     </div>
                   </template>

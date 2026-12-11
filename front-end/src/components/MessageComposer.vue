@@ -146,7 +146,7 @@ function submit() {
     <Message v-if="locationError" severity="error">{{ locationError }}</Message>
     <p v-if="preparing" role="status" class="text-sm text-slate-600">Préparation de la photo…</p>
     <div v-if="locating || location" class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-violet-200 bg-violet-50 px-3 py-2 text-sm text-violet-900">
-      <a v-if="location" :href="locationMapUrl(location)" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-2 font-semibold hover:underline">
+      <a v-if="location" :href="locationMapUrl(location)" rel="noreferrer" class="inline-flex items-center gap-2 font-semibold hover:underline">
         <PhMapPin class="size-4 shrink-0" aria-hidden="true" /> Aperçu dans Google Maps
       </a>
       <span v-else role="status">Recherche de ta position…</span>

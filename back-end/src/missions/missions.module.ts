@@ -8,16 +8,28 @@ import { MissionApplicationsModule } from '../mission-applications/mission-appli
 import { UsersModule } from '../users/users.module.js';
 import { User } from '../users/user.model.js';
 import { StudentProfile } from '../student/profile/student-profile.model.js';
+import { FileManagerService } from '../file/file-manager.service.js';
+import { S3Module } from '../s3/s3.module.js';
+import { MissionImage } from './mission-image.model.js';
+import { MissionImagesService } from './mission-images.service.js';
+import { ConversationCacheModule } from '../messaging/conversation-cache.module.js';
+import { CacheModule } from '../cache/cache.module.js';
+import { MissionCategory } from './mission-category.model.js';
+import { MissionCategoriesController } from './mission-categories.controller.js';
+import { MissionCategoriesRepository } from './mission-categories.repository.js';
 
 @Module({
     imports: [
-        SequelizeModule.forFeature([Mission, User, StudentProfile]),
+        SequelizeModule.forFeature([MissionCategory, Mission, MissionImage, User, StudentProfile]),
         AuthModule,
         MissionApplicationsModule,
         UsersModule,
+        S3Module,
+        ConversationCacheModule,
+        CacheModule,
     ],
-    controllers: [MissionController],
-    providers: [MissionsService],
+    controllers: [MissionController, MissionCategoriesController],
+    providers: [MissionsService, MissionImagesService, MissionCategoriesRepository, FileManagerService],
     exports: [MissionsService],
 })
 export class MissionsModule {}

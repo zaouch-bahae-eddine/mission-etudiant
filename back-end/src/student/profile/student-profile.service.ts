@@ -6,12 +6,14 @@ import {
     type StudentProfileUpdateDto,
 } from './dto/student-profile.dto.js';
 import { type Transaction } from 'sequelize';
+import { ConversationCacheService } from '../../messaging/conversation-cache.service.js';
 
 @Injectable()
 export class StudentProfileService {
     constructor(
         @InjectModel(StudentProfile)
         private readonly studentProfileModel: typeof StudentProfile,
+        private readonly conversationCache: ConversationCacheService,
     ) {}
 
     findByUserId(userId: number): Promise<StudentProfile | null> {
@@ -22,8 +24,14 @@ export class StudentProfileService {
         });
     }
 
-    create(data: StudentProfileDto, transaction?: Transaction): Promise<StudentProfile> {
-        return this.studentProfileModel.create(data, { transaction });
+    async create(data: StudentProfileDto, transaction?: Transaction): Promise<StudentProfile> {
+        const profile = await this.studentProfileModel.create(data, { transaction });
+        if (transaction) {
+            transaction.afterCommit(() => this.conversationCache.invalidateForUser(data.userId));
+        } else {
+            await this.conversationCache.invalidateForUser(data.userId);
+        }
+        return profile;
     }
 
     async saveStudentProfile(
@@ -34,6 +42,7 @@ export class StudentProfileService {
             { ...data, userId },
             { returning: true },
         );
+        await this.conversationCache.invalidateForUser(userId);
         return profile;
     }
 
@@ -48,9 +57,11 @@ export class StudentProfileService {
         return res[0];
     }
 
-    deleteStudentProfile(userId: number): Promise<number> {
-        return this.studentProfileModel.destroy({
+    async deleteStudentProfile(userId: number): Promise<number> {
+        const deleted = await this.studentProfileModel.destroy({
             where: { userId },
         });
+        if (deleted) await this.conversationCache.invalidateForUser(userId);
+        return deleted;
     }
 }

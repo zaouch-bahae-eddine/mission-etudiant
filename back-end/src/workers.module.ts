@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { BullModule } from '@nestjs/bullmq';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { SequelizeModule } from '@nestjs/sequelize';
 import { QueueModule } from './queue.module.js';
@@ -6,6 +7,9 @@ import { StudentVerificationModule } from './student/verification/student-verifi
 import { VerifyStudentIdentityService } from './student/verification/verify-student-identity.service.js';
 import { VerifyIdentityWorker } from './student/verification/workers/verify-identity.worker.js';
 import { UsersModule } from './users/users.module.js';
+import { CacheRedisModule } from './cache/cache-redis.module.js';
+import { ReviewsModule } from './reviews/reviews.module.js';
+import { PUBLISH_REVIEWS_QUEUE, PublishReviewsWorker } from './reviews/workers/publish-reviews.worker.js';
 
 @Module({
     imports: [
@@ -24,9 +28,12 @@ import { UsersModule } from './users/users.module.js';
             }),
         }),
         QueueModule,
+        CacheRedisModule,
+        BullModule.registerQueue({ name: PUBLISH_REVIEWS_QUEUE }),
+        ReviewsModule,
         UsersModule,
         StudentVerificationModule,
     ],
-    providers: [VerifyStudentIdentityService, VerifyIdentityWorker],
+    providers: [VerifyStudentIdentityService, VerifyIdentityWorker, PublishReviewsWorker],
 })
 export class WorkersModule {}

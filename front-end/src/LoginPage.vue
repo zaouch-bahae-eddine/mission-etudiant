@@ -26,7 +26,7 @@ const loading = ref(false);
 const error = ref("");
 
 async function authenticate(login: () => Promise<void>) {
-  const destination = verificationDestination.value ?? Routes.HOME.name;
+  const destination = verificationDestination.value ?? Routes.MISSIONS.name;
   if (loading.value) return;
 
   loading.value = true;

@@ -9,7 +9,7 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { extname } from 'path';
 
-type BucketSetting = 'AWS_IDENTITIES_BUCKET' | 'AWS_AVATAR_BUCKET';
+type BucketSetting = 'AWS_IDENTITIES_BUCKET' | 'AWS_AVATAR_BUCKET' | 'AWS_MISSION_IMAGES_BUCKET';
 
 @Injectable()
 export class s3ManagerService {

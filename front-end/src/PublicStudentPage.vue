@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { PhArrowLeft, PhArrowRight, PhChatsCircle, PhInfo, PhPaperPlaneRight } from "@phosphor-icons/vue";
+import { PhArrowLeft, PhArrowRight, PhChatsCircle, PhInfo, PhPaperPlaneRight, PhStar } from "@phosphor-icons/vue";
 import { computed, ref, watch } from "vue";
 import { RouterLink, useRoute } from "vue-router";
 import Chip from "primevue/chip";
@@ -13,7 +13,10 @@ import PublicStudentAvatar from "./components/PublicStudentAvatar.vue";
 import VerifiedProfileBadge from "./components/VerifiedProfileBadge.vue";
 import MissionContact from "./components/MissionContact.vue";
 import MissionSchedule from "./components/MissionSchedule.vue";
+import MissionCategoryLabel from "./components/MissionCategoryLabel.vue";
 import RoutePaginator from "./components/RoutePaginator.vue";
+import ReviewsSection from "./components/ReviewsSection.vue";
+import { toReview } from "./reviews";
 import { useMessagingSocket, type Conversation } from "./messaging";
 import { useSessionStore } from "./stores/session";
 import { useAccountStore } from "./stores/account";
@@ -30,8 +33,13 @@ const session = useSessionStore();
 const account = useAccountStore();
 const toast = useToast();
 const profile = ref<PublicStudent | null>();
+const reviews = computed(() => (profile.value?.reviews ?? []).map(toReview));
+const averageRating = computed(() => reviews.value.length
+  ? reviews.value.reduce((sum, { rating }) => sum + rating, 0) / reviews.value.length
+  : null);
+const ratingFormat = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 1 });
 const error = ref("");
-type PublicMission = { id: number; title: string; description: string; location: string; datetime: string; price: string };
+type PublicMission = { id: number; title: string; description: string; location: string; datetime: string; price: string; categoryId?: number | null };
 type PublicMissionPage = { missions: PublicMission[]; totalRecords: number; pageSize: number };
 const missions = ref<PublicMissionPage | null>();
 const missionsError = ref("");
@@ -51,7 +59,8 @@ const euro = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR"
 const messaging = useMessagingSocket();
 const conversations = ref<Conversation[]>([]);
 const messagingUserId = ref("");
-const ownProfile = computed(() => !!profile.value && String(account.profile?.id ?? messagingUserId.value) === String(profile.value.id));
+const ownProfile = computed(() => !!session.session && !!profile.value
+  && String(account.profile?.id ?? messagingUserId.value) === String(profile.value.id));
 const latestConversation = computed(() => conversations.value.find((conversation) =>
   conversation.recipientId === String(profile.value?.id),
 )?.id);
@@ -239,6 +248,19 @@ const mobilityDetails = computed(() => {
                   <VerifiedProfileBadge v-if="profile.verified" />
                 </div>
                 <p v-if="profile.city" class="mt-1 text-slate-600">{{ profile.city }}</p>
+                <div v-if="averageRating !== null" class="mt-2 flex flex-wrap items-center gap-2 text-sm text-slate-700">
+                  <span class="inline-flex gap-0.5 text-amber-600" aria-hidden="true">
+                    <span v-for="star in 5" :key="star" class="relative">
+                      <PhStar class="size-4" />
+                      <PhStar
+                        weight="fill" class="absolute inset-0 size-4"
+                        :style="{ clipPath: `inset(0 ${100 * (1 - Math.min(1, Math.max(0, averageRating - star + 1)))}% 0 0)` }"
+                      />
+                    </span>
+                  </span>
+                  <span class="font-semibold">{{ ratingFormat.format(averageRating) }} sur 5</span>
+                  <span>({{ reviews.length }} avis)</span>
+                </div>
               </div>
             </div>
             <div v-if="profile.isAvailable !== null || rate" class="flex flex-wrap items-center gap-3">
@@ -250,7 +272,11 @@ const mobilityDetails = computed(() => {
               <span v-if="rate" class="text-xl font-bold tabular-nums text-violet-900">{{ rate }}</span>
             </div>
           </div>
-          <div v-if="fullMissionList || (session.session && !ownProfile)" class="flex flex-wrap justify-end gap-2 px-6 pb-6 sm:px-8">
+          <div v-if="fullMissionList || session.session" class="flex flex-wrap justify-end gap-2 px-6 pb-6 sm:px-8">
+            <RouterLink
+              v-if="ownProfile" :to="{ name: Routes.PROFILE.name }"
+              class="inline-flex items-center rounded-md border border-violet-300 px-3 py-2 text-sm font-semibold text-violet-800 hover:bg-violet-50 focus-visible:outline-2"
+            >Modifier mon profil</RouterLink>
             <RouterLink
               v-if="fullMissionList" :to="{ query: { ...route.query, vue: undefined, missionsPage: undefined } }"
               class="inline-flex items-center gap-2 rounded-md border border-violet-300 px-3 py-2 text-sm font-semibold text-violet-800 hover:bg-violet-50 focus-visible:outline-2"
@@ -282,6 +308,7 @@ const mobilityDetails = computed(() => {
                   </h3>
                   <span class="rounded-full border border-emerald-200 bg-emerald-100 px-2.5 py-0.5 text-sm font-semibold text-emerald-900">{{ euro.format(Number(mission.price)) }}</span>
                 </div>
+                <MissionCategoryLabel :category-id="mission.categoryId" />
                 <MissionSchedule :location="mission.location" :datetime="mission.datetime" />
                 <p class="whitespace-pre-wrap wrap-anywhere text-sm text-slate-700">{{ mission.description }}</p>
                 <div class="flex flex-wrap items-center justify-end gap-2">
@@ -342,6 +369,7 @@ const mobilityDetails = computed(() => {
               </ul>
             </section>
             <AvailabilitySummary :slots="profile.availability" />
+            <ReviewsSection :reviews="reviews" />
           </div>
 
           <div v-if="studyDetails.length || mobilityDetails.length" class="grid min-w-0 gap-5">

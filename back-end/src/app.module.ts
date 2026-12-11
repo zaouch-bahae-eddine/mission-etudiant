@@ -9,10 +9,12 @@ import { UsersModule } from './users/users.module.js';
 import { StudentModule } from './student/student.module.js';
 import { AuthModule } from './auth/auth.module.js';
 import { APP_PIPE } from '@nestjs/core';
-import { ConfigModule, ConfigService } from '@nestjs/config';
-import { RedisModule } from '@nestjs-modules/ioredis';
+import { ConfigModule } from '@nestjs/config';
+import { CacheRedisModule } from './cache/cache-redis.module.js';
 import { QueueModule } from './queue.module.js';
 import { MessagingModule } from './messaging/messaging.module.js';
+import { ReviewsModule } from './reviews/reviews.module.js';
+import { ReviewsController } from './reviews/reviews.controller.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -44,20 +46,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
             models: [Mission],
         }),
 
-        RedisModule.forRootAsync({
-            inject: [ConfigService],
-            useFactory: (config: ConfigService) => ({
-                type: 'single',
-                options: {
-                    host: config.get('REDIS_HOST', 'localhost'),
-                    port: config.get<number>('REDIS_PORT', 6379),
-                    password: config.get<string>('REDIS_PASSWORD'),
-                    maxRetriesPerRequest: 1,
-                    enableOfflineQueue: false,
-                    commandTimeout: 500,
-                },
-            }),
-        }),
+        CacheRedisModule,
 
         QueueModule,
 
@@ -67,7 +56,9 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
         UsersModule,
         StudentModule,
         MessagingModule,
+        ReviewsModule,
     ],
+    controllers: [ReviewsController],
     providers: [
         { provide: APP_PIPE, useClass: StandardSchemaValidationPipe },
         AppService,

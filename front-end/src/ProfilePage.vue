@@ -18,7 +18,7 @@ import type { StudentProfileUpdate } from "./components/StudentProfileForm.vue";
 import StudentVerificationPage from "./StudentVerificationPage.vue";
 import { studentProfilePath, useAccountStore } from "./stores/account";
 import { useSessionStore } from "./stores/session";
-import { verificationAnchor } from "./router";
+import { Routes, verificationAnchor } from "./router";
 
 const sessionStore = useSessionStore();
 const toast = useToast();
@@ -177,9 +177,16 @@ async function toggleSkill(id: number) {
     <div class="mx-auto grid max-w-2xl gap-6">
       <Card>
         <template #title>
-          <div class="flex items-center gap-2">
-            <h1 class="text-2xl font-bold">Mon profil</h1>
-            <VerifiedProfileBadge v-if="studentVerification === 'VERIFIED'" />
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-2">
+              <h1 class="text-2xl font-bold">Mon profil</h1>
+              <VerifiedProfileBadge v-if="studentVerification === 'VERIFIED'" />
+            </div>
+            <RouterLink
+              v-if="profile && studentProfile"
+              :to="{ name: Routes.PUBLIC_STUDENT.name, params: { id: profile.id } }"
+              class="inline-flex items-center rounded-md border border-violet-300 px-3 py-2 text-sm font-semibold text-violet-800 hover:bg-violet-50 focus-visible:outline-2"
+            >Mode visiteur</RouterLink>
           </div>
         </template>
         <template #content>

@@ -13,6 +13,7 @@ import { InjectModel } from '@nestjs/sequelize';
 import { User } from '../users/user.model.js';
 import { UsersService } from '../users/users.service.js';
 import { MissionsService } from '../missions/missions.service.js';
+import { ReviewsRepository } from '../reviews/reviews.repository.js';
 import { StudentAvailabilityService } from './availability/student-availability.service.js';
 import { StudentProfile } from './profile/student-profile.model.js';
 import { StudentSkillService } from './student-skills/student-skill.service.js';
@@ -35,6 +36,7 @@ export class PublicStudentController {
         private readonly availabilityService: StudentAvailabilityService,
         private readonly verifications: StudentVerificationRepository,
         private readonly missionsService: MissionsService,
+        private readonly reviews: ReviewsRepository,
     ) {}
 
     @Get()
@@ -67,11 +69,12 @@ export class PublicStudentController {
         const profile = await this.profiles.findByPk(id, { include: [publicAccount] });
         if (!profile) throw new NotFoundException();
 
-        const [preview, skills, availability, status] = await Promise.all([
+        const [preview, skills, availability, status, reviews] = await Promise.all([
             this.preview(profile),
             this.skillsService.listSkills(id),
             this.availabilityService.listForStudent(id),
             this.verifications.findLatestStatusByUserId(id),
+            this.reviews.findPublic(id),
         ]);
         return {
             ...preview,
@@ -82,6 +85,7 @@ export class PublicStudentController {
             hasVehicle: profile.hasVehicle,
             travelRadiusKm: profile.travel_radius_km,
             verified: status === 'VERIFIED',
+            reviews,
             skills: skills.map(({ id, name }) => ({ id: Number(id), name })),
             availability: availability.map(({ id, dayOfWeek, startTime, endTime }) => ({
                 id: Number(id), dayOfWeek, startTime, endTime,
@@ -104,8 +108,8 @@ export class PublicStudentController {
         }
         const { rows, count } = await this.missionsService.findPage(page, pageSize, id);
         return {
-            missions: rows.map(({ id, title, description, location, datetime, price }) => ({
-                id, title, description, location, datetime, price,
+            missions: rows.map(({ id, title, description, location, datetime, price, categoryId }) => ({
+                id, title, description, location, datetime, price, categoryId,
             })),
             totalRecords: count,
             pageSize,

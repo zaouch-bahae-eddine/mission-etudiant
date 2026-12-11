@@ -7,14 +7,20 @@ import {
     ForbiddenException,
     Get,
     Header,
+    HttpCode,
     NotFoundException,
     Param,
     ParseIntPipe,
+    Patch,
     Post,
     Put,
     Query,
+    UploadedFiles,
     UseGuards,
+    UseInterceptors,
 } from '@nestjs/common';
+import { FilesInterceptor } from '@nestjs/platform-express';
+import z from 'zod';
 import { MissionApplicationsRepository } from '../mission-applications/mission-applications.repository.js';
 import { MissionsService } from './missions.service.js';
 import {
@@ -24,6 +30,10 @@ import {
 import {
     type MissionCreationDto,
     missionCreationSchema,
+    type MissionFeedDto,
+    missionFeedSchema,
+    type MissionStatusUpdateDto,
+    missionStatusUpdateSchema,
     type MissionUpdateDto,
     missionUpdateSchema,
 } from './dto/mission.dto.js';
@@ -34,12 +44,21 @@ import { User } from '../users/user.model.js';
 import { UsersService } from '../users/users.service.js';
 import { StudentProfile } from '../student/profile/student-profile.model.js';
 import { InjectModel } from '@nestjs/sequelize';
+import { MAX_MISSION_IMAGE_BYTES, MAX_MISSION_IMAGES, MissionImagesService } from './mission-images.service.js';
+
+const imageMissionIdSchema = z.string().regex(/^[1-9]\d{0,9}$/).transform(Number).pipe(z.number().max(2_147_483_647));
+const imageIdSchema = z.string().regex(/^[1-9]\d{0,18}$/)
+    .refine((id) => id.length < 19 || id <= '9223372036854775807');
+const imageFiles = (fields: number) => FilesInterceptor('images', MAX_MISSION_IMAGES, {
+    limits: { fields, files: MAX_MISSION_IMAGES, fileSize: MAX_MISSION_IMAGE_BYTES + 1 },
+});
 
 @UseGuards(JwtAuthGuard)
-@Controller('mission')
+@Controller(['mission', 'missions'])
 export class MissionController {
     constructor(
         private readonly missionsService: MissionsService,
+        private readonly images: MissionImagesService,
         private readonly applications: MissionApplicationsRepository,
         @InjectModel(User)
         private readonly users: typeof User,
@@ -49,10 +68,11 @@ export class MissionController {
     ) {}
 
     @Get()
+    @Header('Cache-Control', 'private, no-store')
     async getAllMission(
         @Query({ schema: paginationFilterSchema }) query: PaginationFilterDto,
     ): Promise<Mission[]> {
-        return await this.missionsService.findAll(query);
+        return this.images.attachImages(await this.missionsService.findAll(query));
     }
 
     @Get('feed')
@@ -60,8 +80,9 @@ export class MissionController {
     async getFeed(
         @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number,
         @CurrentUser() user: User,
+        @Query({ schema: missionFeedSchema }) filters: MissionFeedDto = {},
     ) {
-        const data = await this.missionPage(page);
+        const data = await this.missionPage(page, undefined, filters);
         const statuses = await this.applications.findStatusesByMissionIds(
             user.id,
             data.missions.map(({ id }) => id),
@@ -102,13 +123,15 @@ export class MissionController {
         return { ...missions[0], ownMission, applicationStatus: statuses.get(String(id)) ?? null };
     }
 
-    private async missionPage(page: number, authorId?: number) {
+    private async missionPage(page: number, authorId?: number, filters: MissionFeedDto = {}) {
         if (!Number.isSafeInteger(page) || page < 1 || page > 1_000_000) {
             throw new BadRequestException('Page invalide');
         }
         const pageSize = 12;
         const { rows: missions, count: totalRecords } =
-            await this.missionsService.findPage(page, pageSize, authorId);
+            await (authorId === undefined
+                ? this.missionsService.findFeedPage(page, pageSize, filters)
+                : this.missionsService.findOwnedPage(authorId, page, pageSize));
         return {
             missions: await this.withAuthors(missions, authorId === undefined),
             totalRecords,
@@ -128,6 +151,7 @@ export class MissionController {
                 attributes: ['userId'],
                 where: { userId: authorIds },
             }) : [],
+            this.images.attachImages(missions),
         ]) : [[], []];
         const publicProfiles = new Set(profiles.map(({ userId }) => userId));
         const identities = new Map(await Promise.all(authors.map(async (author) => [
@@ -150,14 +174,36 @@ export class MissionController {
     }
 
     @Post()
+    @UseInterceptors(imageFiles(7))
     async createMission(
         @Body({ schema: missionCreationSchema }) mission: MissionCreationDto,
         @CurrentUser() user: User,
+        @UploadedFiles() files: Express.Multer.File[] = [],
     ): Promise<Mission> {
         if (mission.authorId !== undefined && mission.authorId !== user.id) {
             throw new ForbiddenException();
         }
-        return this.missionsService.create({ ...mission, authorId: user.id });
+        return this.images.createMission({ ...mission, authorId: user.id }, files);
+    }
+
+    @Post(':id/images')
+    @UseInterceptors(imageFiles(0))
+    addImages(
+        @Param('id', { schema: imageMissionIdSchema }) id: number,
+        @CurrentUser() user: User,
+        @UploadedFiles() files: Express.Multer.File[] = [],
+    ) {
+        return this.images.add(id, user.id, files);
+    }
+
+    @Delete(':id/images/:imageId')
+    @HttpCode(204)
+    deleteImage(
+        @Param('id', { schema: imageMissionIdSchema }) id: number,
+        @Param('imageId', { schema: imageIdSchema }) imageId: string,
+        @CurrentUser() user: User,
+    ) {
+        return this.images.remove(id, imageId, user.id);
     }
 
     @Put(':id')
@@ -167,6 +213,18 @@ export class MissionController {
         @CurrentUser() user: User,
     ): Promise<Mission> {
         const updated = await this.missionsService.update(id, mission, user.id);
+        if (!updated) throw new NotFoundException();
+        return updated;
+    }
+
+    @Patch(':id/status')
+    async updateMissionStatus(
+        @Param('id', ParseIntPipe) id: number,
+        @Body({ schema: missionStatusUpdateSchema }) { status }: MissionStatusUpdateDto,
+        @CurrentUser() user: User,
+    ): Promise<Mission> {
+        if (!Number.isSafeInteger(id) || id < 1 || id > 2_147_483_647) throw new NotFoundException();
+        const updated = await this.missionsService.updateStatus(id, status, user.id);
         if (!updated) throw new NotFoundException();
         return updated;
     }
