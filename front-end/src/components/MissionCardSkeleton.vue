@@ -8,12 +8,15 @@ defineProps<{
 </script>
 
 <template>
-  <div aria-hidden="true" class="grid gap-3 rounded-2xl border border-slate-200 bg-white p-5 motion-reduce:[&_.p-skeleton]:animate-none">
+  <div
+    aria-hidden="true" class="grid gap-3 border bg-white p-5 motion-reduce:[&_.p-skeleton]:animate-none"
+    :class="variant === 'feed' ? 'rounded-3xl border-violet-100' : 'rounded-2xl border-slate-200'"
+  >
     <div
       v-if="variant === 'feed'"
       class="grid grid-cols-[minmax(4rem,28%)_minmax(0,1fr)] gap-3 max-[506px]:grid-cols-1 sm:grid-cols-[minmax(0,12rem)_minmax(0,1fr)] sm:gap-5"
     >
-      <div class="min-h-32 overflow-hidden rounded-2xl max-[506px]:-mx-5 max-[506px]:-mt-5 max-[506px]:aspect-video max-[506px]:min-h-0 max-[506px]:rounded-b-none sm:min-h-40">
+      <div class="min-h-32 overflow-hidden rounded-2xl max-[506px]:-mx-5 max-[506px]:-mt-5 max-[506px]:aspect-video max-[506px]:min-h-0 max-[506px]:rounded-t-[23px] max-[506px]:rounded-b-none sm:min-h-40">
         <Skeleton width="100%" height="100%" border-radius="0" />
       </div>
       <div class="flex min-w-0 flex-col gap-3">

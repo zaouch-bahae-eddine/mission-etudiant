@@ -132,11 +132,15 @@ export class MissionController {
         const mission = await this.missionsService.findOne(id);
         if (!mission) throw new NotFoundException();
         const ownMission = mission.authorId === user.id;
-        const [missions, statuses] = await Promise.all([
+        const [missions, statuses, counts] = await Promise.all([
             this.withAuthors([mission], !ownMission),
             ownMission ? new Map() : this.applications.findStatusesByMissionIds(user.id, [id]),
+            ownMission ? this.applications.countByMissionIds([id]) : undefined,
         ]);
-        return { ...missions[0], ownMission, applicationStatus: statuses.get(String(id)) ?? null };
+        return {
+            ...missions[0], ownMission, applicationStatus: statuses.get(String(id)) ?? null,
+            ...(counts && { applicationCount: counts.get(id) ?? 0 }),
+        };
     }
 
     private async missionPage(page: number, authorId: number) {
@@ -146,8 +150,12 @@ export class MissionController {
         const pageSize = missionPageSize;
         const { rows: missions, count: totalRecords } =
             await this.missionsService.findOwnedPage(authorId, page);
+        const [items, counts] = await Promise.all([
+            this.withAuthors(missions, false),
+            this.applications.countByMissionIds(missions.map(({ id }) => id)),
+        ]);
         return {
-            missions: await this.withAuthors(missions, false),
+            missions: items.map((item) => ({ ...item, applicationCount: counts.get(item.id) ?? 0 })),
             totalRecords,
             pageSize,
             hasNextPage: page * pageSize < totalRecords,

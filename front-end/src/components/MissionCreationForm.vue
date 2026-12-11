@@ -12,7 +12,7 @@ import { useSessionStore } from "../stores/session";
 import { MAX_MISSION_IMAGE_BYTES, MAX_MISSION_IMAGES, missionImageError, missionImageFormData, missionImageTypes, type MissionImage } from "../missionImages";
 
 type MissionDraft = { title: string; description: string; location: string; datetime: string; price: string };
-const props = defineProps<{ mission?: MissionDraft & { id: number; images?: MissionImage[]; categoryId?: number | null } }>();
+const props = defineProps<{ mission?: MissionDraft & { id: number; images?: MissionImage[]; categoryId?: number | null }; compact?: boolean }>();
 const emit = defineEmits<{ saved: []; changed: [] }>();
 const sessionStore = useSessionStore();
 const visible = ref(false);
@@ -238,7 +238,12 @@ async function submit() {
 </script>
 
 <template>
-  <Button :label="mission ? 'Modifier' : 'Créer une mission'" :outlined="!!mission" @click="open">
+  <Button
+    :label="compact ? undefined : mission ? 'Modifier' : 'Créer une mission'"
+    :aria-label="compact ? 'Modifier la mission' : undefined" :title="compact ? 'Modifier la mission' : undefined"
+    :class="{ 'size-8! rounded-xl! border-violet-100! p-0! text-violet-800! hover:bg-violet-50!': compact }"
+    :outlined="!!mission" @click="open"
+  >
     <template #icon><PhPencilSimple v-if="mission" class="size-4 shrink-0" aria-hidden="true" /><PhPlus v-else class="size-4 shrink-0" aria-hidden="true" /></template>
   </Button>
   <Dialog

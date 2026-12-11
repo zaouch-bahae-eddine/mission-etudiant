@@ -176,10 +176,10 @@ describe('MissionsService', () => {
         const author = await userHelper.createUserSpec();
         const [category, destination, unrelated] = await Promise.all(['A', 'B', 'C'].map((suffix) =>
             MissionCategory.create({ name: `Cache ${author.id} ${suffix}` })));
-        const allKey = 'missions:feed:recent:all';
-        const categoryKey = `missions:feed:recent:${category.id}`;
-        const destinationKey = `missions:feed:recent:${destination.id}`;
-        const unrelatedKey = `missions:feed:recent:${unrelated.id}`;
+        const allKey = 'missions:feed:recent:v2:all';
+        const categoryKey = `missions:feed:recent:v2:${category.id}`;
+        const destinationKey = `missions:feed:recent:v2:${destination.id}`;
+        const unrelatedKey = `missions:feed:recent:v2:${unrelated.id}`;
         const ownedKey = `missions:owner:page:${author.id}`;
         try {
             const input = { ...missionInput, authorId: author.id, categoryId: category.id };
@@ -258,6 +258,16 @@ describe('MissionsService', () => {
             expect(await redis.mget(destinationKey, detailKey)).toEqual([null, null]);
             expect((await service.findOne(committed.id))?.status).toBe('CANCELLED');
             expect((await service.findFeedPage(moved)).rows[0].mission.status).toBe('CANCELLED');
+            await service.updateStatus(committed.id, 'COMPLETED', author.id);
+            expect(await redis.get(destinationKey)).toBeNull();
+            expect((await service.findFeedPage(moved)).rows).toEqual([]);
+            expect((await service.findFeedPage({ ...moved, sort: 'oldest' })).rows).toEqual([]);
+            expect((await service.findOwnedPage(author.id, 1)).rows[0].status).toBe('COMPLETED');
+
+            await service.updateStatus(committed.id, 'OPEN', author.id);
+            expect(await redis.get(destinationKey)).toBeNull();
+            expect((await service.findFeedPage(moved)).rows[0].mission.status).toBe('OPEN');
+
             await service.delete(committed.id, author.id);
             expect(await redis.mget(destinationKey, detailKey)).toEqual([null, null]);
             expect(await service.findOne(committed.id)).toBeNull();

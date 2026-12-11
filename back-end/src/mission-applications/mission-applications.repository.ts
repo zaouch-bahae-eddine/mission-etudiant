@@ -6,7 +6,7 @@ import {
     NotFoundException,
 } from '@nestjs/common';
 import { InjectConnection, InjectModel } from '@nestjs/sequelize';
-import { literal, Op, type Transaction, type WhereOptions, UniqueConstraintError } from 'sequelize';
+import { literal, Op, QueryTypes, type Transaction, type WhereOptions, UniqueConstraintError } from 'sequelize';
 import { Sequelize } from 'sequelize-typescript';
 import { CacheService } from '../cache/cache.service.js';
 import { cursorPage, decodeCursor, encodeCursor } from '../pagination/cursor.js';
@@ -140,6 +140,17 @@ export class MissionApplicationsRepository {
         return { applications, nextCursor };
     }
 
+    async countByMissionIds(missionIds: number[]) {
+        if (!missionIds.length) return new Map<number, number>();
+        const rows = await this.sequelize.query<{ missionId: string; count: string }>(`
+            SELECT mission_id AS "missionId", COUNT(*) AS count
+            FROM mission_applications
+            WHERE mission_id IN (:missionIds)
+            GROUP BY mission_id
+        `, { replacements: { missionIds }, type: QueryTypes.SELECT });
+        return new Map(rows.map(({ missionId, count }) => [Number(missionId), Number(count)]));
+    }
+
     async findStatusesByMissionIds(userId: number, missionIds: number[]) {
         if (!missionIds.length) return new Map<string, MissionApplicationStatus>();
 
@@ -250,7 +261,7 @@ export class MissionApplicationsRepository {
     ): Promise<MissionApplication> {
         const updated = await this.sequelize.transaction(
             async (transaction) => {
-                await this.findMission(missionId, actor.authorId, transaction);
+                const mission = await this.findMission(missionId, actor.authorId, transaction);
                 const where = {
                     id,
                     missionId,
@@ -264,6 +275,10 @@ export class MissionApplicationsRepository {
                 });
                 if (!application) {
                     throw new NotFoundException('Application not found');
+                }
+                if (mission.status === 'COMPLETED'
+                    && (status === MissionApplicationStatus.ACCEPTED || status === MissionApplicationStatus.REJECTED)) {
+                    throw new ConflictException('Cette mission est terminée.');
                 }
                 const canChange = status === MissionApplicationStatus.PENDING
                     ? application.status === MissionApplicationStatus.ACCEPTED

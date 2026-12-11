@@ -10,9 +10,11 @@ import { useToast } from "primevue/usetoast";
 import AvailabilitySummary from "./components/AvailabilitySummary.vue";
 import ProfileField from "./components/ProfileField.vue";
 import PublicStudentAvatar from "./components/PublicStudentAvatar.vue";
+import PageHeader from "./components/PageHeader.vue";
 import VerifiedProfileBadge from "./components/VerifiedProfileBadge.vue";
 import MissionContact from "./components/MissionContact.vue";
 import MissionSchedule from "./components/MissionSchedule.vue";
+import MissionPriceBadge from "./components/MissionPriceBadge.vue";
 import MissionCategoryLabel from "./components/MissionCategoryLabel.vue";
 import RoutePaginator from "./components/RoutePaginator.vue";
 import ReviewsSection from "./components/ReviewsSection.vue";
@@ -86,7 +88,6 @@ const visibleMissions = computed(() => {
   const rows = missions.value?.missions ?? [];
   return fullMissionList.value ? rows : rows.slice(0, 3);
 });
-const euro = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", minimumFractionDigits: 0 });
 
 const messaging = useMessagingSocket();
 const conversations = ref<Conversation[]>([]);
@@ -274,8 +275,7 @@ const mobilityDetails = computed(() => {
       </RouterLink>
 
       <template v-if="profile">
-        <header class="overflow-hidden rounded-3xl border border-violet-200 bg-white shadow-sm">
-          <div class="h-24 bg-linear-to-r from-violet-300 via-violet-200 to-fuchsia-100 sm:h-28"></div>
+        <header class="page-banner overflow-hidden pt-16 sm:pt-20">
           <div class="relative flex flex-wrap items-end justify-between gap-5 px-6 pb-6 sm:px-8 sm:pb-8">
             <div class="-mt-10 grid min-w-0 gap-4">
               <PublicStudentAvatar
@@ -285,7 +285,7 @@ const mobilityDetails = computed(() => {
               />
               <div>
                 <div class="flex flex-wrap items-center gap-2">
-                  <h1 class="min-w-0 break-words text-3xl font-bold tracking-tight sm:text-4xl">
+                  <h1 class="page-banner__title min-w-0 wrap-anywhere font-bold">
                     {{ profile.name || "Profil étudiant" }}
                   </h1>
                   <VerifiedProfileBadge v-if="profile.verified" />
@@ -349,7 +349,7 @@ const mobilityDetails = computed(() => {
                       {{ mission.title }}
                     </RouterLink>
                   </h3>
-                  <span class="rounded-full border border-emerald-200 bg-emerald-100 px-2.5 py-0.5 text-sm font-semibold text-emerald-900">{{ euro.format(Number(mission.price)) }}</span>
+                  <MissionPriceBadge :price="mission.price" />
                 </div>
                 <MissionCategoryLabel :category-id="mission.categoryId" />
                 <MissionSchedule :location="mission.location" :datetime="mission.datetime" />
@@ -439,10 +439,7 @@ const mobilityDetails = computed(() => {
         </div>
       </template>
       <Message v-else-if="error" severity="error">{{ error }}</Message>
-      <div v-else-if="profile === null" class="rounded-2xl border border-slate-200 bg-white p-8">
-        <h1 class="text-2xl font-bold">Profil introuvable</h1>
-        <p class="mt-2 text-slate-600">Ce profil étudiant est indisponible.</p>
-      </div>
+      <PageHeader v-else-if="profile === null" title="Profil introuvable" description="Ce profil étudiant est indisponible." :show-mascot="false" />
       <p v-else role="status">Chargement du profil…</p>
     </div>
   </main>

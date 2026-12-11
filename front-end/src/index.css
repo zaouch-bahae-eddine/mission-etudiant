@@ -11,6 +11,20 @@
 }
 
 @layer components {
+  .page-banner {
+    border: 1px solid #e8defc;
+    border-radius: 1.75rem;
+    background: linear-gradient(110deg, #eae0ff 0%, #f5eafa 57%, #fff0dd 100%);
+    box-shadow: 0 12px 30px -22px rgb(75 42 129 / 45%);
+  }
+
+  .page-banner__title {
+    color: #281748;
+    font-size: clamp(1.45rem, 4vw, 2.8rem);
+    letter-spacing: -0.045em;
+    line-height: 1.05;
+  }
+
   :where(
     [class*="hover:bg-"],
     [class*="hover:text-"],

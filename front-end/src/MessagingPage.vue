@@ -10,6 +10,7 @@ import messagingMascot from "./assets/Mascotte-taupe-messagerie-mobile.png";
 import MessageComposer from "./components/MessageComposer.vue";
 import ConversationMissionHeader from "./components/ConversationMissionHeader.vue";
 import MissionSchedule from "./components/MissionSchedule.vue";
+import MissionPriceBadge from "./components/MissionPriceBadge.vue";
 import PageHeader from "./components/PageHeader.vue";
 import PublicStudentAvatar from "./components/PublicStudentAvatar.vue";
 import { compareMessagingIds as compareIds, locationMapUrl, mergeConversations, useMessagingSocket, type ChatMessage, type Conversation, type SharedLocation } from "./messaging";
@@ -162,7 +163,6 @@ function messagePreview(message?: ChatMessage | null) {
     ? content.type === "photo" ? "Photo" : "Position partagée"
     : "Mission partagée");
 }
-const euro = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR" });
 
 function toggleDate(id: string) {
   if (!expandedDates.value.delete(id)) expandedDates.value.add(id);
@@ -593,7 +593,7 @@ onBeforeUnmount(() => {
                       :image-url="missionCover" :to="missionLink" variant="embedded"
                     />
                     <MissionSchedule :location="current.missionLocation" :datetime="current.missionDatetime" />
-                    <span class="w-fit rounded-full border border-emerald-200 bg-emerald-100 px-2.5 py-0.5 text-sm font-semibold text-emerald-900">{{ euro.format(Number(current.missionPrice)) }}</span>
+                    <MissionPriceBadge :price="current.missionPrice" fixed-decimals />
                     <RouterLink :to="missionLink" class="inline-flex w-fit items-center gap-2 rounded-sm font-semibold text-violet-800 hover:underline focus-visible:outline-2">
                       Voir la mission <PhArrowRight class="size-4 shrink-0" aria-hidden="true" />
                     </RouterLink>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PageHeader from "./components/PageHeader.vue";
 import { computed, ref, watch } from "vue";
 import { PhArrowLeft, PhArrowRight } from "@phosphor-icons/vue";
 import { RouterLink, useRoute } from "vue-router";
@@ -36,9 +37,7 @@ watch(page, async (currentPage, _, onCleanup) => {
       <RouterLink class="inline-flex w-fit items-center gap-2 rounded-sm text-sm font-semibold text-violet-800 hover:underline" :to="{ name: Routes.HOME.name }">
         <PhArrowLeft class="size-4 shrink-0" aria-hidden="true" /> Retour à l’accueil
       </RouterLink>
-      <header class="rounded-3xl border border-violet-200 bg-linear-to-br from-violet-100 to-white p-6 sm:p-9">
-        <h1 class="text-3xl font-bold tracking-tight sm:text-4xl">Profils étudiants</h1>
-      </header>
+      <PageHeader title="Profils étudiants" :show-mascot="false" />
 
       <Message v-if="error" severity="error">{{ error }}</Message>
       <template v-else-if="directory">

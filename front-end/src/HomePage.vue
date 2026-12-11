@@ -56,7 +56,7 @@ const examples = [
     </header>
 
     <main>
-      <section class="shell hero" aria-labelledby="hero-title">
+      <section class="shell hero page-banner" aria-labelledby="hero-title">
         <div class="hero-copy">
           <h1 id="hero-title">Des missions à ton <strong>rythme.</strong></h1>
           <p>
@@ -238,12 +238,14 @@ const examples = [
   display: grid;
   grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr);
   align-items: center;
-  gap: clamp(2rem, 5vw, 5rem);
-  padding-block: clamp(3rem, 7vw, 6.75rem);
+  gap: clamp(1.5rem, 4vw, 4rem);
+  margin-block: clamp(1rem, 3vw, 2.5rem);
+  padding: clamp(1rem, 4vw, 3.5rem);
 }
 
 .hero h1 {
   max-width: 12ch;
+  color: #281748;
   font-size: clamp(3.2rem, 6vw, 5.75rem);
   font-weight: 850;
   letter-spacing: -0.085em;

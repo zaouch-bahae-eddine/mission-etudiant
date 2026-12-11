@@ -16,6 +16,7 @@ type Mission = {
   status?: "OPEN" | "ASSIGNED" | "IN_PROGRESS" | "COMPLETED" | "CANCELLED";
   ownMission?: boolean;
   applicationStatus?: ApplicationStatus | null;
+  applicationCount?: number;
   images?: MissionImage[];
   categoryId?: number | null;
 };
@@ -32,7 +33,7 @@ const feedScrollBySession = new WeakMap<object, {
 </script>
 
 <script setup lang="ts">
-import { PhArrowUp, PhArrowsClockwise, PhCheck, PhMagnifyingGlass, PhPaperPlaneRight, PhTrash, PhX } from "@phosphor-icons/vue";
+import { PhArrowUp, PhArrowsClockwise, PhCheck, PhDotsThree, PhMagnifyingGlass, PhPaperPlaneRight, PhTrash, PhX } from "@phosphor-icons/vue";
 import { computed, nextTick, reactive, ref, watch } from "vue";
 import { onBeforeRouteLeave, useRoute, useRouter } from "vue-router";
 import Badge from "primevue/badge";
@@ -40,6 +41,7 @@ import Button from "primevue/button";
 import Dialog from "primevue/dialog";
 import InputText from "primevue/inputtext";
 import Message from "primevue/message";
+import Menu from "primevue/menu";
 import Tab from "primevue/tab";
 import TabList from "primevue/tablist";
 import TabPanel from "primevue/tabpanel";
@@ -48,6 +50,7 @@ import Tabs from "primevue/tabs";
 import Toast from "primevue/toast";
 import { useToast } from "primevue/usetoast";
 import applicationsMascot from "./assets/Taupe-clipboard-stylo.png";
+import missionDetailsMascot from "./assets/Mascotte-pour-details-mission.png";
 import publishedMissionMascot from "./assets/Taupe-annonce-publiee.png";
 import PageHeader from "./components/PageHeader.vue";
 import MissionAuthor from "./components/MissionAuthor.vue";
@@ -58,6 +61,7 @@ import MissionGallery from "./components/MissionGallery.vue";
 import MissionFeedFiltersForm from "./components/MissionFeedFilters.vue";
 import MissionCategoryLabel from "./components/MissionCategoryLabel.vue";
 import MissionCardContent from "./components/MissionCardContent.vue";
+import MissionPriceBadge from "./components/MissionPriceBadge.vue";
 import MissionCardSkeleton from "./components/MissionCardSkeleton.vue";
 import MissionSchedule from "./components/MissionSchedule.vue";
 import RoutePaginator from "./components/RoutePaginator.vue";
@@ -363,17 +367,29 @@ async function loadMoreApplications() {
 }
 const error = ref("");
 const deleteTarget = ref<Mission>();
+const missionMenu = ref<InstanceType<typeof Menu>>();
+const menuMission = ref<Mission>();
+const missionMenuItems = [{
+  label: "Supprimer",
+  command: () => { if (menuMission.value) confirmDelete(menuMission.value); },
+}];
 const deleteOpen = ref(false);
 const deleting = ref(false);
 const deleteError = ref("");
 const listVersion = ref(0);
-const completing = reactive(new Set<number>());
-const completionErrors = reactive(new Map<number, string>());
+const updatingMissionStatus = reactive(new Set<number>());
+const missionStatusErrors = reactive(new Map<number, string>());
 const applying = reactive(new Set<number>());
 const alreadyApplied = reactive(new Set<number>());
 const applicationErrors = reactive(new Map<number, string>());
 const dateFormat = new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium", timeZone: "Europe/Paris" });
-const euro = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", minimumFractionDigits: 0 });
+const missionStatusTags = {
+  OPEN: { label: "Publiée", severity: "success" },
+  ASSIGNED: { label: "Attribuée", severity: "info" },
+  IN_PROGRESS: { label: "En cours", severity: "warn" },
+  COMPLETED: { label: "Terminée", severity: "secondary" },
+  CANCELLED: { label: "Annulée", severity: "danger" },
+} as const;
 
 watch([() => props.workspace, page, listVersion, focusedMission, feedSearch, applicationQuery, () => sessionStore.session], async ([workspace, currentPage, , missionId, feedQuery, applicationsQuery, session], _, onCleanup) => {
   missionPage.value = undefined;
@@ -488,31 +504,35 @@ function canComplete(mission: Mission) {
   return mission.status === "OPEN" || mission.status === "ASSIGNED" || mission.status === "IN_PROGRESS";
 }
 
-async function completeMission(mission: Mission) {
+async function changeMissionStatus(mission: Mission) {
   const { id } = mission;
-  if (!canComplete(mission) || completing.has(id)) return;
-  completing.add(id);
-  completionErrors.delete(id);
+  const reopening = mission.status === "COMPLETED";
+  if ((!reopening && !canComplete(mission)) || updatingMissionStatus.has(id)) return;
+  const status = reopening ? "OPEN" : "COMPLETED";
+  updatingMissionStatus.add(id);
+  missionStatusErrors.delete(id);
   try {
     const response = await sessionStore.fetchAuthenticated(`api/mission/${id}/status`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status: "COMPLETED" }),
+      body: JSON.stringify({ status }),
     });
     if (!response || response.status === 401) return;
     if (response.status === 404) {
-      completionErrors.set(id, "Cette mission n’est plus disponible.");
+      missionStatusErrors.set(id, "Cette mission n’est plus disponible.");
       return;
     }
     if (!response.ok) throw new Error();
     const currentMission = missionPage.value?.missions.find((item) => item.id === id);
-    if (currentMission) currentMission.status = "COMPLETED";
+    if (currentMission) currentMission.status = status;
+    const session = sessionStore.session;
+    if (session) feedScrollBySession.delete(session);
     reviewVersion.value++;
-    toast.add({ severity: "success", summary: "Mission terminée.", life: 3500 });
+    toast.add({ severity: "success", summary: reopening ? "Mission rouverte." : "Mission terminée.", life: 3500 });
   } catch {
-    completionErrors.set(id, "Impossible de terminer la mission. Réessaie.");
+    missionStatusErrors.set(id, reopening ? "Impossible de rouvrir la mission. Réessaie." : "Impossible de terminer la mission. Réessaie.");
   } finally {
-    completing.delete(id);
+    updatingMissionStatus.delete(id);
   }
 }
 
@@ -581,15 +601,18 @@ async function apply(mission: Mission) {
 </script>
 
 <template>
-  <main class="px-5 py-10 text-slate-950 sm:px-8 sm:py-14">
+  <main
+    class="px-5 text-slate-950 sm:px-8"
+    :class="workspace === 'feed' ? 'min-h-full bg-linear-to-b from-violet-50/45 via-white to-white py-6 sm:py-9' : 'py-10 sm:py-14'"
+  >
     <div v-if="showBackToTop" class="fixed right-6 bottom-6 z-20 hidden lg:block">
       <Button type="button" aria-label="Retour en haut" title="Retour en haut" rounded class="shadow-md" @click="scrollToTop">
         <template #icon><PhArrowUp class="size-5" aria-hidden="true" /></template>
       </Button>
     </div>
     <Toast :breakpoints="{ '480px': { width: 'calc(100vw - 2rem)', right: '1rem' } }" />
-    <div class="mx-auto grid max-w-[896px] gap-6">
-      <PageHeader v-if="workspace === 'feed'" :title="sections.feed.title" />
+    <div class="mx-auto grid gap-5 sm:gap-6" :class="workspace === 'feed' ? 'max-w-[960px]' : 'max-w-[896px]'">
+      <PageHeader v-if="workspace === 'feed'" :title="sections.feed.title" description="Découvre les missions près de chez toi, à ton rythme." />
       <PageHeader
         v-else-if="workspace === 'applications'" :title="sections.applications.title"
         description="Retrouve tes candidatures et suis leur statut."
@@ -600,9 +623,10 @@ async function apply(mission: Mission) {
         description="Publie tes missions et suis les candidatures reçues."
         :illustration="{ src: publishedMissionMascot, width: 1536, height: 1024 }"
       />
-      <header v-else class="flex flex-wrap items-center justify-between gap-3">
-        <h1 class="text-3xl font-bold tracking-tight">{{ sections[workspace].title }}</h1>
-      </header>
+      <PageHeader
+        v-else :title="sections[workspace].title"
+        :illustration="{ src: missionDetailsMascot, width: 1355, height: 1160 }"
+      />
       <div v-if="workspace === 'myMissions'" class="flex justify-end">
         <MissionCreationForm @saved="missionCreated" />
       </div>
@@ -637,7 +661,11 @@ async function apply(mission: Mission) {
             :data-mission-id="workspace === 'feed' ? mission.id : undefined"
             :aria-posinset="workspace === 'feed' ? virtualFeed.range.value.start + index + 1 : undefined"
             :aria-setsize="workspace === 'feed' ? (missionPage.nextCursor ? -1 : missionPage.missions.length) : undefined"
-            class="grid gap-3 rounded-2xl border border-slate-200 bg-white p-5">
+            class="grid gap-3 border bg-white p-5"
+            :class="workspace === 'feed'
+              ? 'rounded-3xl border-violet-100 shadow-[0_5px_20px_-16px_#5b378e66] hover:border-violet-200'
+              : 'rounded-2xl border-slate-200'"
+          >
             <slot name="mission-content" :mission="mission">
               <MissionCardContent
                 v-if="workspace === 'feed'" :mission="mission"
@@ -645,8 +673,14 @@ async function apply(mission: Mission) {
               />
               <template v-else>
                 <div class="flex flex-wrap items-baseline justify-between gap-2">
-                  <h2 class="break-words text-lg font-bold">{{ mission.title }}</h2>
-                  <span class="inline-flex rounded-full border border-emerald-200 bg-emerald-100 px-2.5 py-0.5 text-sm font-semibold text-emerald-900">{{ euro.format(Number(mission.price)) }}</span>
+                  <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                    <h2 class="min-w-0 wrap-anywhere text-lg font-bold">{{ mission.title }}</h2>
+                    <Badge
+                      v-if="workspace === 'myMissions' && mission.status" class="shrink-0"
+                      :value="missionStatusTags[mission.status].label" :severity="missionStatusTags[mission.status].severity"
+                    />
+                  </div>
+                  <MissionPriceBadge :price="mission.price" />
                 </div>
                 <MissionSchedule :location="mission.location" :datetime="mission.datetime" />
                 <MissionGallery v-if="workspace === 'myMissions' && mission.images?.length" :images="mission.images" />
@@ -654,26 +688,43 @@ async function apply(mission: Mission) {
                 <p class="whitespace-pre-wrap break-words text-sm text-slate-700">{{ mission.description }}</p>
               </template>
             </slot>
-            <div v-if="workspace === 'myMissions'" class="flex flex-wrap justify-end gap-2">
-              <Badge v-if="mission.status === 'COMPLETED'" value="Terminée" severity="success" class="self-center" />
-              <Button
-                v-else-if="canComplete(mission)" label="Marquer comme terminée" severity="success" outlined
-                :loading="completing.has(mission.id)" @click="completeMission(mission)"
-              >
-                <template #icon><PhCheck class="size-4 shrink-0" aria-hidden="true" /></template>
-              </Button>
-              <MissionCreationForm :mission="mission" @saved="missionUpdated" @changed="listVersion++" />
-              <Button label="Supprimer" severity="danger" outlined @click="confirmDelete(mission)">
-                <template #icon><PhTrash class="size-4 shrink-0" aria-hidden="true" /></template>
-              </Button>
-            </div>
-            <Message v-if="completionErrors.has(mission.id)" severity="error">{{ completionErrors.get(mission.id) }}</Message>
             <MissionCandidates
-              v-if="workspace === 'myMissions'" :mission-id="mission.id"
+              v-if="workspace === 'myMissions'" :mission-id="mission.id" :count="mission.applicationCount"
+              :mission-completed="mission.status === 'COMPLETED'"
               :reviewed-user-ids="eligibleRecipients.get(mission.id) ?? []"
               @review-closed="reviewClosed(mission.id)" @decision-changed="reviewVersion++"
-            />
-            <div v-if="canContact" class="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-3">
+            >
+              <template #actions>
+                <div class="ml-auto flex shrink-0 items-center gap-1">
+                  <Button
+                    v-if="canComplete(mission) || mission.status === 'COMPLETED'" size="small" outlined
+                    :label="mission.status === 'COMPLETED' ? 'Rouvrir' : 'Terminer'"
+                    :severity="mission.status === 'COMPLETED' ? undefined : 'success'"
+                    class="min-h-8 rounded-xl! px-2! py-1! text-xs!"
+                    :loading="updatingMissionStatus.has(mission.id)" @click="changeMissionStatus(mission)"
+                  >
+                    <template #icon>
+                      <PhArrowsClockwise v-if="mission.status === 'COMPLETED'" class="size-3.5 shrink-0" aria-hidden="true" />
+                      <PhCheck v-else class="size-3.5 shrink-0" aria-hidden="true" />
+                    </template>
+                  </Button>
+                  <MissionCreationForm :mission="mission" compact @saved="missionUpdated" @changed="listVersion++" />
+                  <Button
+                    type="button" aria-label="Autres actions de la mission" title="Autres actions" aria-haspopup="menu"
+                    aria-controls="mission-card-actions" :aria-expanded="menuMission?.id === mission.id"
+                    outlined class="size-8! rounded-xl! border-violet-100! p-0! text-violet-800! hover:bg-violet-50!"
+                    @click="(event) => { menuMission = mission; missionMenu?.toggle(event); }"
+                  >
+                    <template #icon><PhDotsThree weight="bold" class="size-5 shrink-0" aria-hidden="true" /></template>
+                  </Button>
+                </div>
+              </template>
+            </MissionCandidates>
+            <Message v-if="missionStatusErrors.has(mission.id)" severity="error">{{ missionStatusErrors.get(mission.id) }}</Message>
+            <div
+              v-if="canContact" class="flex flex-wrap items-center justify-between gap-3 border-t pt-3"
+              :class="workspace === 'feed' ? 'border-violet-100' : 'border-slate-200'"
+            >
               <MissionAuthor
                 :id="mission.authorId"
                 :name="mission.authorName"
@@ -705,6 +756,12 @@ async function apply(mission: Mission) {
             </div>
           </li>
         </ul>
+        <div v-else-if="workspace === 'feed'" class="grid justify-items-center gap-3 rounded-3xl border border-violet-100 bg-white px-5 py-10 text-center text-slate-700">
+          <span class="grid size-11 place-items-center rounded-full bg-violet-50 text-violet-600">
+            <PhMagnifyingGlass class="size-5" aria-hidden="true" />
+          </span>
+          <p>{{ feedSearch ? "Aucune mission ne correspond à ces filtres." : sections.feed.empty }}</p>
+        </div>
         <p v-else class="rounded-2xl border border-slate-200 bg-white p-5 text-slate-700">{{ sections[workspace].empty }}</p>
         <div v-if="workspace === 'feed' && missionPage.nextCursor" ref="feedSentinel" class="grid justify-items-center gap-2">
           <Message v-if="moreMissionsError" severity="error">Impossible de charger les missions suivantes.</Message>
@@ -761,7 +818,7 @@ async function apply(mission: Mission) {
                   <template v-if="application.mission">
                     <div class="flex flex-wrap items-baseline justify-between gap-2">
                       <MissionSchedule :location="application.mission.location" :datetime="application.mission.datetime" />
-                      <span class="inline-flex rounded-full border border-emerald-200 bg-emerald-100 px-2.5 py-0.5 text-sm font-semibold text-emerald-900">{{ euro.format(Number(application.mission.price)) }}</span>
+                      <MissionPriceBadge :price="application.mission.price" />
                     </div>
                     <p class="whitespace-pre-wrap wrap-anywhere text-sm text-slate-700">{{ application.mission.description }}</p>
                     <div class="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-3">
@@ -817,6 +874,16 @@ async function apply(mission: Mission) {
         />
       </div>
     </div>
+    <Menu
+      v-if="workspace === 'myMissions'" id="mission-card-actions" ref="missionMenu"
+      :model="missionMenuItems" popup @hide="menuMission = undefined"
+    >
+      <template #item="{ item, props: itemProps }">
+        <a v-bind="itemProps.action" class="flex items-center gap-2 text-red-700!">
+          <PhTrash class="size-4 shrink-0" aria-hidden="true" /> {{ item.label }}
+        </a>
+      </template>
+    </Menu>
     <Dialog
       v-model:visible="deleteOpen"
       header="Supprimer la mission"

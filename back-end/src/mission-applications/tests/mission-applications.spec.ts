@@ -188,6 +188,14 @@ describe('Mission applications (HTTP and PostgreSQL)', () => {
         expect(await redis.get(otherStudentKey)).toBeNull();
         expect(await redis.get(missionKey)).toBeNull();
         expect(await redis.get(studentKey)).toBe(studentCache);
+        await http.get('/mission/me').set('Authorization', owner.authorization).expect(200)
+            .expect(({ body }) => expect(body.missions).toContainEqual(
+                expect.objectContaining({ id: mission.id, applicationCount: 2 }),
+            ));
+        await http.get(`/mission/${mission.id}`).set('Authorization', owner.authorization).expect(200)
+            .expect(({ body }) => expect(body.applicationCount).toBe(2));
+        await http.get(`/mission/${mission.id}`).set('Authorization', student.authorization).expect(200)
+            .expect(({ body }) => expect(body).not.toHaveProperty('applicationCount'));
         const ownerList = await http
             .get(path)
             .set('Authorization', owner.authorization)
@@ -228,6 +236,13 @@ describe('Mission applications (HTTP and PostgreSQL)', () => {
         } finally {
             findAll.mockRestore();
         }
+        await missions.updateStatus(mission.id, 'COMPLETED', owner.id);
+        for (const status of ['ACCEPTED', 'REJECTED']) {
+            await http.patch(`${path}/${secondApplication.body.id}`)
+                .set('Authorization', owner.authorization).send({ status }).expect(409);
+        }
+        expect((await MissionApplication.findByPk(secondApplication.body.id))?.status).toBe('PENDING');
+        await missions.updateStatus(mission.id, 'OPEN', owner.id);
         await http
             .patch(`${path}/${secondApplication.body.id}/withdraw`)
             .set('Authorization', otherStudent.authorization)

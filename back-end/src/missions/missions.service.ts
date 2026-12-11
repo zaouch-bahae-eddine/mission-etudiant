@@ -11,7 +11,7 @@ import type { MissionFeedDto } from './dto/mission.dto.js';
 
 export const missionPageSize = 12;
 const ownedMissionsKey = (authorId: number) => `missions:owner:page:${authorId}`;
-const feedKey = (categoryId?: number) => `missions:feed:recent:${categoryId ?? 'all'}`;
+const feedKey = (categoryId?: number) => `missions:feed:recent:v2:${categoryId ?? 'all'}`;
 const ownedMissionsTtl = 300;
 const feedTtl = 30;
 const missionDetailKey = (id: number) => `missions:detail:${id}`;
@@ -80,7 +80,7 @@ export class MissionsService {
   }
 
   private async loadFeedPage(filters: MissionFeedDto, cursor?: { id: number; value: string }) {
-    const conditions: WhereOptions[] = [];
+    const conditions: WhereOptions[] = [{ status: { [Op.ne]: 'COMPLETED' } }];
     for (const word of new Set(filters.q?.split(/\s+/u) ?? [])) {
       const title = containsText('title', word);
       const description = containsText('description', word);
@@ -107,7 +107,7 @@ export class MissionsService {
       ] });
     }
     const rows = await this.missionModel.findAll({
-      where: conditions.length ? { [Op.and]: conditions } : undefined,
+      where: { [Op.and]: conditions },
       order: feedOrder[sort],
       attributes: byPrice ? undefined : {
         include: [[fn('to_char', fn('timezone', 'UTC', col('created_at')), 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'), 'cursorTimestamp']],
