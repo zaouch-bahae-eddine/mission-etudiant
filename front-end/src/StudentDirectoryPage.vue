@@ -45,7 +45,7 @@ watch(page, async (currentPage, _, onCleanup) => {
         <ul v-if="directory.students.length" class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <li v-for="student in directory.students" :key="student.id" class="min-w-0">
             <RouterLink
-              class="group grid h-full gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-violet-300 hover:bg-violet-50/40 focus-visible:outline-2 focus-visible:outline-violet-800"
+              class="group grid h-full gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm hover:border-violet-300 hover:bg-violet-50/40 focus-visible:outline-2 focus-visible:outline-violet-800"
               :to="{ name: Routes.PUBLIC_STUDENT.name, params: { id: student.id }, query: page > 1 ? { page } : {} }"
             >
               <div class="flex items-center gap-3">

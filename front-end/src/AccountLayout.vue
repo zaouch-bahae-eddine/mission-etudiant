@@ -48,7 +48,7 @@ function refreshUnread() {
 
 function refreshConversations() {
   if (messaging.connected.value) {
-    void messagingCache.refreshList(() => messaging.request("conversation:list", {}));
+    void messagingCache.refreshList((cursor) => messaging.request("conversation:list", { cursor }));
   }
 }
 

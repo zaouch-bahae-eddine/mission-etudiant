@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, ref, watch } from "vue";
-import { PhImage, PhMapPin, PhPaperPlaneRight, PhSmiley, PhX } from "@phosphor-icons/vue";
+import { onBeforeUnmount, ref, watch } from "vue";
+import { PhImage, PhMapPin, PhPaperPlaneRight, PhX } from "@phosphor-icons/vue";
 import Message from "primevue/message";
 import { locationMapUrl, type SharedLocation } from "../messaging";
+import MessageInput from "./MessageInput.vue";
 
 const draft = defineModel<string>("draft", { required: true });
 const photo = defineModel<Blob | null>("photo", { required: true });
@@ -10,9 +11,6 @@ const location = defineModel<SharedLocation | null>("location", { required: true
 const props = defineProps<{ connected: boolean; sending: boolean }>();
 const emit = defineEmits<{ send: []; blur: [] }>();
 const fileInput = ref<HTMLInputElement>();
-const textInput = ref<HTMLTextAreaElement>();
-const emojiButton = ref<HTMLButtonElement>();
-const showEmojis = ref(false);
 const preparing = ref(false);
 const preview = ref("");
 const photoError = ref("");
@@ -20,7 +18,6 @@ const locating = ref(false);
 const locationError = ref("");
 const maxBytes = 700 * 1024;
 const photoTypes = ["image/jpeg", "image/png", "image/webp"];
-const emojis = ["😀", "😄", "😂", "🥰", "😍", "😊", "😉", "🤔", "😅", "😮", "😢", "😎", "🙌", "👏", "👍", "🙏", "👋", "💪", "❤️", "💜", "🎉", "✨", "✅", "📅"];
 let photoVersion = 0;
 let locationVersion = 0;
 
@@ -112,35 +109,14 @@ async function selectPhoto(event: Event) {
   }
 }
 
-function closeEmojis() {
-  if (!showEmojis.value) return;
-  showEmojis.value = false;
-  emojiButton.value?.focus();
-}
-
-async function insertEmoji(emoji: string) {
-  const input = textInput.value;
-  if (!input) return;
-  const start = input.selectionStart;
-  const end = input.selectionEnd;
-  const result = draft.value.slice(0, start) + emoji + draft.value.slice(end);
-  if (result.length > 4000) return;
-  draft.value = result;
-  showEmojis.value = false;
-  await nextTick();
-  input.focus();
-  input.setSelectionRange(start + emoji.length, start + emoji.length);
-}
-
 function submit() {
   if (!props.connected || props.sending || preparing.value || locating.value || (!draft.value.trim() && !photo.value && !location.value)) return;
-  showEmojis.value = false;
   emit("send");
 }
 </script>
 
 <template>
-  <form class="grid gap-2 border-t border-slate-200 bg-white p-3 sm:p-4" @submit.prevent="submit" @keydown.esc="closeEmojis">
+  <form class="grid gap-1.5 border-t border-violet-100 bg-white px-2.5 py-2 sm:px-3" @submit.prevent="submit">
     <slot />
     <Message v-if="photoError" severity="error">{{ photoError }}</Message>
     <Message v-if="locationError" severity="error">{{ locationError }}</Message>
@@ -166,47 +142,27 @@ function submit() {
         <PhX class="size-3" aria-hidden="true" />
       </button>
     </div>
-    <div class="relative flex min-w-0 items-end gap-2">
+    <div class="relative flex min-w-0 items-end gap-1.5">
       <input ref="fileInput" type="file" accept="image/jpeg,image/png,image/webp" class="hidden" @change="selectPhoto" />
       <button
         type="button" aria-label="Joindre une photo" title="Joindre une photo" :disabled="sending || preparing || locating || !!location"
-          class="grid size-10 shrink-0 place-items-center rounded-full bg-violet-50 text-violet-800 hover:bg-violet-100 disabled:opacity-50"
+          class="grid size-9 shrink-0 place-items-center self-center rounded-xl bg-violet-50 text-violet-700 enabled:hover:bg-violet-100 focus-visible:outline-2 focus-visible:outline-violet-500 disabled:opacity-50"
         @click="fileInput?.click()"
-      ><PhImage class="size-5" aria-hidden="true" /></button>
+      ><PhImage class="size-[18px]" aria-hidden="true" /></button>
       <button
         type="button" aria-label="Joindre ma position" title="Joindre ma position"
         :disabled="sending || preparing || locating || !!photo || !!location"
-        class="grid size-10 shrink-0 place-items-center rounded-full bg-violet-50 text-violet-800 hover:bg-violet-100 disabled:opacity-50"
+        class="grid size-9 shrink-0 place-items-center self-center rounded-xl bg-violet-50 text-violet-700 enabled:hover:bg-violet-100 focus-visible:outline-2 focus-visible:outline-violet-500 disabled:opacity-50"
         @click="selectLocation"
-      ><PhMapPin class="size-5" aria-hidden="true" /></button>
-      <div class="flex min-w-0 flex-1 items-end rounded-3xl bg-slate-100 focus-within:ring-2 focus-within:ring-violet-300">
-        <textarea
-          ref="textInput" v-model="draft" rows="1" maxlength="4000" aria-label="Ton message"
-          placeholder="Écris un message…" class="min-h-10 max-h-32 min-w-0 flex-1 resize-none rounded-3xl bg-transparent px-3 py-2 text-base outline-none [field-sizing:content]"
-          @blur="emit('blur')"
-          @keydown.enter="(event) => { if (!event.shiftKey && !event.isComposing) { event.preventDefault(); submit(); } }"
-        />
-        <button
-          ref="emojiButton" type="button" aria-label="Choisir un émoji" title="Choisir un émoji"
-          :aria-expanded="showEmojis"
-          class="grid size-10 shrink-0 place-items-center rounded-full text-xl leading-none text-violet-800 hover:bg-violet-100"
-          @click="showEmojis = !showEmojis"
-        ><PhSmiley class="size-5" aria-hidden="true" /></button>
-      </div>
-      <div v-if="showEmojis" role="group" aria-label="Émojis" class="absolute right-0 bottom-full z-10 mb-2 grid grid-cols-6 gap-1 rounded-2xl border border-violet-200 bg-white p-2 shadow-lg">
-        <button
-          v-for="emoji in emojis" :key="emoji" type="button"
-          class="grid size-8 place-items-center rounded-lg text-lg hover:bg-violet-100 focus-visible:outline-2 focus-visible:outline-violet-500"
-          @click="insertEmoji(emoji)"
-        >{{ emoji }}</button>
-      </div>
+      ><PhMapPin class="size-[18px]" aria-hidden="true" /></button>
+      <MessageInput v-model="draft" submit-on-enter :disabled="sending" @submit="submit" @blur="emit('blur')" />
       <button
         type="submit" :aria-label="sending ? 'Envoi en cours' : 'Envoyer le message'"
         :aria-busy="sending" :disabled="!connected || sending || preparing || locating || (!draft.trim() && !photo && !location)"
-        class="grid size-10 shrink-0 place-items-center rounded-full bg-violet-700 text-white hover:bg-violet-800 disabled:bg-slate-200 disabled:text-slate-600"
+        class="grid size-9 shrink-0 place-items-center self-center rounded-xl bg-violet-700 text-white enabled:hover:bg-violet-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-500 disabled:bg-violet-100 disabled:text-violet-500"
       >
         <span v-if="sending" class="size-4 animate-spin rounded-full border-2 border-current border-r-transparent" aria-hidden="true"></span>
-        <PhPaperPlaneRight v-else class="size-5" aria-hidden="true" />
+        <PhPaperPlaneRight v-else class="size-[18px]" aria-hidden="true" />
       </button>
     </div>
   </form>

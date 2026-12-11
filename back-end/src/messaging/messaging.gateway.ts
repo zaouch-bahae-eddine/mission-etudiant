@@ -1,3 +1,4 @@
+import { cursorPage, decodeCursor, encodeCursor } from '../pagination/cursor.js';
 import { type ArgumentsHost, Catch, UseFilters } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { InjectConnection } from '@nestjs/sequelize';
@@ -43,8 +44,16 @@ const sendSchema = z.object({
 }).refine(({ content, photo, location }) => !(photo && location) && (content !== undefined || photo !== undefined || location !== undefined));
 const historySchema = z.object({
     conversationId: id,
-    beforeId: id.optional(),
+    cursor: z.string().max(2048).optional(),
     limit: z.number().int().min(1).max(100).default(50),
+});
+const listSchema = z.object({
+    cursor: z.string().max(2048).optional(),
+    conversationId: id.optional(),
+    recipientId: id.optional(),
+    missionIds: z.array(id).min(1).max(12).optional(),
+    search: z.string().trim().max(120).optional(),
+    unreadOnly: z.boolean().optional(),
 });
 const readSchema = z.object({ conversationId: id, messageId: id });
 const writingSchema = z.object({
@@ -144,8 +153,10 @@ export class MessagingGateway implements OnGatewayInit<Namespace> {
     }
 
     @SubscribeMessage('conversation:list')
-    async list(@ConnectedSocket() socket: Socket) {
-        return this.messaging.list(this.requireUser(socket));
+    async list(@ConnectedSocket() socket: Socket, @MessageBody() body?: unknown) {
+        const parsed = listSchema.safeParse(body ?? {});
+        if (!parsed.success) throw new WsException('INVALID_PAYLOAD');
+        return this.messaging.list(this.requireUser(socket), parsed.data);
     }
 
     @SubscribeMessage('message:send')
@@ -175,10 +186,16 @@ export class MessagingGateway implements OnGatewayInit<Namespace> {
     async history(@ConnectedSocket() socket: Socket, @MessageBody() body: unknown) {
         const parsed = historySchema.safeParse(body);
         if (!parsed.success) throw new WsException('INVALID_PAYLOAD');
-        const { conversationId, ...pagination } = parsed.data;
+        const { conversationId, cursor, limit } = parsed.data;
         await this.requireParticipant(socket, conversationId);
-        const messages = await this.messages.findByConversationId(conversationId, pagination);
-        return { messages: await Promise.all(messages.map((message) => this.serializeForClient(message))) };
+        const scope = `messages:${conversationId}`;
+        const beforeId = decodeCursor(cursor, scope, id, () => new WsException('INVALID_PAYLOAD'));
+        const rows = await this.messages.findByConversationId(conversationId, { limit: limit + 1, beforeId });
+        const { items, nextCursor } = cursorPage(rows, limit, (message) => encodeCursor(scope, message.id));
+        return {
+            messages: await Promise.all(items.map((message) => this.serializeForClient(message))),
+            nextCursor,
+        };
     }
 
     @SubscribeMessage('message:read')

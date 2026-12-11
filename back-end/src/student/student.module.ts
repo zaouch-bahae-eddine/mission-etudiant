@@ -17,6 +17,7 @@ import { AuthModule } from '../auth/auth.module.js';
 import { FileManagerService } from '../file/file-manager.service.js';
 import { MissionsModule } from '../missions/missions.module.js';
 import { ReviewsModule } from '../reviews/reviews.module.js';
+import { CacheModule } from '../cache/cache.module.js';
 import { ConversationCacheModule } from '../messaging/conversation-cache.module.js';
 
 @Module({
@@ -27,6 +28,7 @@ import { ConversationCacheModule } from '../messaging/conversation-cache.module.
         MissionsModule,
         ReviewsModule,
         ConversationCacheModule,
+        CacheModule,
         SequelizeModule.forFeature([
             StudentProfile,
             StudentAvailability,

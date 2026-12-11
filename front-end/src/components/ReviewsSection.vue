@@ -39,5 +39,6 @@ const dateFormat = new Intl.DateTimeFormat("fr-FR", { dateStyle: "long", timeZon
         <p v-if="review.comment" class="whitespace-pre-wrap wrap-anywhere text-sm text-slate-700">{{ review.comment }}</p>
       </li>
     </ul>
+    <slot />
   </section>
 </template>

@@ -11,7 +11,7 @@ const dateFormat = new Intl.DateTimeFormat("fr-FR", {
 </script>
 
 <template>
-  <p class="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-slate-600">
+  <p class="flex flex-wrap items-center gap-x-4 gap-y-1 pb-3 text-sm text-slate-600">
     <span class="inline-flex min-w-0 items-center gap-1.5">
       <PhMapPin class="size-4 shrink-0" aria-hidden="true" />
       <span class="wrap-anywhere">{{ location }}</span>

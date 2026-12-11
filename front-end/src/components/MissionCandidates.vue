@@ -6,7 +6,7 @@ import Button from "primevue/button";
 import Dialog from "primevue/dialog";
 import Message from "primevue/message";
 import { useToast } from "primevue/usetoast";
-import type { ApplicationStatus } from "../missionApplications";
+import type { ApplicationPage, ApplicationStatus } from "../missionApplications";
 import { Routes } from "../router";
 import { useSessionStore } from "../stores/session";
 import PublicStudentAvatar from "./PublicStudentAvatar.vue";
@@ -40,33 +40,46 @@ const toast = useToast();
 const listId = useId();
 const expanded = ref(false);
 const candidates = ref<Candidate[]>();
+const nextCursor = ref<string | null>(null);
 const error = ref("");
 const decisionError = ref("");
 const deciding = ref<{ id: string; status: Decision }>();
 const selectedCandidate = ref<Candidate>();
 const candidateOpen = ref(false);
 const request = new AbortController();
-let loading = false;
+const loading = ref(false);
 const dateFormat = new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium", timeZone: "Europe/Paris" });
 
 onUnmounted(() => request.abort());
 
-async function load() {
-  if (loading || deciding.value) return;
-  loading = true;
-  candidates.value = undefined;
+async function load(cursor?: string) {
+  if (loading.value || deciding.value) return;
+  loading.value = true;
+  if (!cursor) {
+    candidates.value = undefined;
+    nextCursor.value = null;
+  }
   error.value = "";
+  const path = `api/mission/${props.missionId}/applications`;
+  const params = new URLSearchParams(cursor ? { cursor } : {});
   try {
-    const response = await sessionStore.fetchAuthenticated(`api/mission/${props.missionId}/applications`, {
+    const response = await sessionStore.fetchAuthenticated(cursor ? `${path}?${params}` : path, {
       signal: request.signal,
     });
     if (!response || response.status === 401) return;
     if (!response.ok) throw new Error();
-    candidates.value = await response.json();
+    const result: ApplicationPage<Candidate> = await response.json();
+    if (request.signal.aborted) return;
+    const existing = candidates.value ?? [];
+    const ids = new Set(existing.map(({ id }) => id));
+    candidates.value = [...existing, ...result.applications.filter(({ id }) => !ids.has(id))];
+    nextCursor.value = result.nextCursor;
   } catch {
-    if (!request.signal.aborted) error.value = "Impossible de charger les candidatures.";
+    if (!request.signal.aborted) error.value = cursor
+      ? "Impossible de charger les candidatures suivantes."
+      : "Impossible de charger les candidatures.";
   } finally {
-    loading = false;
+    loading.value = false;
   }
 }
 
@@ -82,7 +95,7 @@ function openCandidate(candidate: Candidate) {
 
 async function decide(candidate: Candidate, status: Decision) {
   const canDecide = status === "PENDING" ? hasDecision(candidate.status) : candidate.status === "PENDING";
-  if (loading || deciding.value || !canDecide) return;
+  if (loading.value || deciding.value || !canDecide) return;
   deciding.value = { id: candidate.id, status };
   decisionError.value = "";
   let reload = false;
@@ -135,22 +148,16 @@ async function decide(candidate: Candidate, status: Decision) {
     </Button>
     <div v-show="expanded" :id="listId" class="grid gap-2">
       <Message v-if="decisionError" severity="warn">{{ decisionError }}</Message>
-      <template v-if="error">
-        <Message severity="error">{{ error }}</Message>
-        <Button label="Réessayer" size="small" text class="justify-self-start" @click="load">
-          <template #icon><PhArrowsClockwise class="size-4 shrink-0" aria-hidden="true" /></template>
-        </Button>
-      </template>
-      <p v-else-if="!candidates" role="status" class="text-sm text-slate-600">Chargement des candidatures…</p>
-      <p v-else-if="!candidates.length" class="text-sm text-slate-600">Aucune candidature reçue.</p>
-      <ul v-else class="grid divide-y divide-slate-200">
-        <li v-for="candidate in candidates" :key="candidate.id" class="flex flex-wrap items-center justify-between gap-2 py-2">
+      <p v-if="!candidates && !error" role="status" class="text-sm text-slate-600">Chargement des candidatures…</p>
+      <p v-else-if="candidates && !candidates.length" class="text-sm text-slate-600">Aucune candidature reçue.</p>
+      <ul v-else-if="candidates" class="grid divide-y divide-slate-200">
+        <li v-for="candidate in candidates" :key="candidate.id" class="flex flex-wrap items-center justify-between gap-2 py-1">
           <component
             :is="candidate.hasPublicProfile ? 'a' : 'button'"
             v-bind="candidate.hasPublicProfile ? {
               href: router.resolve({ name: Routes.PUBLIC_STUDENT.name, params: { id: candidate.userId } }).href,
             } : { type: 'button', 'aria-haspopup': 'dialog' }"
-            class="flex min-w-0 cursor-pointer items-center gap-3 rounded-md text-left text-violet-800 hover:bg-violet-50 focus-visible:outline-2 focus-visible:outline-offset-2"
+            class="flex min-w-0 p-2 cursor-pointer items-center gap-3 rounded-md text-left text-violet-800 hover:bg-violet-50 focus-visible:outline-2 focus-visible:outline-offset-2"
             @click="!candidate.hasPublicProfile && openCandidate(candidate)"
           >
             <PublicStudentAvatar
@@ -160,10 +167,7 @@ async function decide(candidate: Candidate, status: Decision) {
             />
             <span class="grid min-w-0">
               <span class="wrap-anywhere text-sm font-semibold">{{ candidate.candidateName || "Nom indisponible" }}</span>
-              <span class="text-sm text-slate-600">Le {{ dateFormat.format(new Date(candidate.createdAt)) }}</span>
-              <span class="text-sm">
-                Voir le profil
-              </span>
+              <span class="text-sm text-slate-600 text-[8pt]">Le {{ dateFormat.format(new Date(candidate.createdAt)) }}</span>
             </span>
           </component>
           <div class="grid justify-items-end gap-2">
@@ -175,7 +179,7 @@ async function decide(candidate: Candidate, status: Decision) {
             <div v-if="candidate.status === 'PENDING'" class="flex flex-wrap gap-2">
               <Button
                 label="Accepter" size="small" severity="success"
-                :disabled="!!deciding"
+                :disabled="loading || !!deciding"
                 :loading="deciding?.id === candidate.id && deciding.status === 'ACCEPTED'"
                 @click="decide(candidate, 'ACCEPTED')"
               >
@@ -183,7 +187,7 @@ async function decide(candidate: Candidate, status: Decision) {
               </Button>
               <Button
                 label="Refuser" size="small" severity="danger" outlined
-                :disabled="!!deciding"
+                :disabled="loading || !!deciding"
                 :loading="deciding?.id === candidate.id && deciding.status === 'REJECTED'"
                 @click="decide(candidate, 'REJECTED')"
               >
@@ -193,7 +197,7 @@ async function decide(candidate: Candidate, status: Decision) {
             <Button
               v-else-if="hasDecision(candidate.status)"
               label="Annuler ma décision" size="small" outlined
-              :disabled="!!deciding"
+              :disabled="loading || !!deciding"
               :loading="deciding?.id === candidate.id && deciding.status === 'PENDING'"
               @click="decide(candidate, 'PENDING')"
             >
@@ -202,6 +206,14 @@ async function decide(candidate: Candidate, status: Decision) {
           </div>
         </li>
       </ul>
+      <Message v-if="error" severity="error">{{ error }}</Message>
+      <Button
+        v-if="nextCursor || error" type="button" size="small" text class="justify-self-start"
+        :label="error ? 'Réessayer' : 'Charger plus de candidatures'"
+        :loading="loading" :disabled="!!deciding" @click="load(nextCursor ?? undefined)"
+      >
+        <template v-if="error" #icon><PhArrowsClockwise class="size-4 shrink-0" aria-hidden="true" /></template>
+      </Button>
     </div>
     <Dialog v-model:visible="candidateOpen" header="Profil du candidat" modal class="w-[min(94vw,28rem)]">
       <div v-if="selectedCandidate" class="grid gap-3">

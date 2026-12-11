@@ -8,7 +8,8 @@ import { MissionsService } from '../../missions/missions.service.js';
 import { MissionSpecHelper } from '../../missions/tests/mission-spec-helper.js';
 import { getTestingModule } from '../../test/setup.js';
 import { UserSpecHelper } from '../../users/tests/user-spec-helper.js';
-import { MissionApplication } from '../mission-application.model.js';
+import { UsersService } from '../../users/users.service.js';
+import { MissionApplication, MissionApplicationStatus } from '../mission-application.model.js';
 
 describe('Mission applications (HTTP and PostgreSQL)', () => {
     let app: INestApplication;
@@ -80,7 +81,7 @@ describe('Mission applications (HTTP and PostgreSQL)', () => {
             .get(studentMissionPath)
             .set('Authorization', student.authorization)
             .expect(200)
-            .expect(({ body }) => expect(body).toHaveLength(1));
+            .expect(({ body }) => expect(body.applications).toHaveLength(1));
 
         const feed = await http.get('/mission/feed')
             .set('Authorization', student.authorization).expect(200);
@@ -95,7 +96,7 @@ describe('Mission applications (HTTP and PostgreSQL)', () => {
             .set('Authorization', student.authorization)
             .expect(200)
             .expect(({ body }) =>
-                expect(body).toMatchObject([{
+                expect(body.applications).toMatchObject([{
                     id: application.id,
                     missionTitle: mission.title,
                     mission: {
@@ -112,7 +113,7 @@ describe('Mission applications (HTTP and PostgreSQL)', () => {
         await http
             .get(ownPath)
             .set('Authorization', otherStudent.authorization)
-            .expect(200, []);
+            .expect(200, { applications: [], nextCursor: null });
         await http
             .get(path)
             .set('Authorization', otherClient.authorization)
@@ -121,7 +122,7 @@ describe('Mission applications (HTTP and PostgreSQL)', () => {
             .get(path)
             .set('Authorization', owner.authorization)
             .expect(200)
-            .expect(({ body }) => expect(body).toHaveLength(1));
+            .expect(({ body }) => expect(body.applications).toHaveLength(1));
 
         const decisionPath = `${path}/${application.id}`;
         await http
@@ -168,15 +169,15 @@ describe('Mission applications (HTTP and PostgreSQL)', () => {
             .expect(409);
 
         const redis = getTestingModule().get<Redis>(getRedisConnectionToken());
-        const otherStudentKey = `mission_applications:user:${otherStudent.id}`;
-        const studentKey = `mission_applications:user:${student.id}`;
-        const missionKey = `mission_applications:mission:${mission.id}`;
+        const otherStudentKey = `mission_applications:page:user:${otherStudent.id}`;
+        const studentKey = `mission_applications:page:user:${student.id}`;
+        const missionKey = `mission_applications:page:mission:${mission.id}`;
         await http.get(path).set('Authorization', owner.authorization).expect(200);
         expect(await redis.ttl(missionKey)).toBeGreaterThan(295);
         expect(await redis.ttl(missionKey)).toBeLessThanOrEqual(300);
-        expect(await redis.get(otherStudentKey)).toBe('[]');
-        expect(await redis.ttl(otherStudentKey)).toBeGreaterThan(86_390);
-        expect(await redis.ttl(otherStudentKey)).toBeLessThanOrEqual(86_400);
+        expect(JSON.parse((await redis.get(otherStudentKey))!)).toEqual({ items: [], nextCursor: null });
+        expect(await redis.ttl(otherStudentKey)).toBeGreaterThan(295);
+        expect(await redis.ttl(otherStudentKey)).toBeLessThanOrEqual(300);
         await http.get(ownPath).set('Authorization', student.authorization).expect(200);
         const studentCache = await redis.get(studentKey);
         expect(studentCache).not.toBeNull();
@@ -191,7 +192,7 @@ describe('Mission applications (HTTP and PostgreSQL)', () => {
             .get(path)
             .set('Authorization', owner.authorization)
             .expect(200);
-        expect(ownerList.body).toMatchObject([
+        expect(ownerList.body.applications).toMatchObject([
             { id: secondApplication.body.id, status: 'PENDING' },
             { id: application.id, status: 'ACCEPTED' },
         ]);
@@ -200,7 +201,7 @@ describe('Mission applications (HTTP and PostgreSQL)', () => {
             .set('Authorization', otherStudent.authorization)
             .expect(200)
             .expect(({ body }) =>
-                expect(body).toMatchObject([
+                expect(body.applications).toMatchObject([
                     { id: secondApplication.body.id, status: 'PENDING' },
                 ]),
             );
@@ -212,8 +213,8 @@ describe('Mission applications (HTTP and PostgreSQL)', () => {
                 .expect(200, ownerList.body);
             expect(findAll).not.toHaveBeenCalled();
 
-            const get = vi
-                .spyOn(redis, 'get')
+            const claim = vi
+                .spyOn(redis, 'eval')
                 .mockRejectedValueOnce(new Error('Redis unavailable'));
             try {
                 await http
@@ -222,7 +223,7 @@ describe('Mission applications (HTTP and PostgreSQL)', () => {
                     .expect(200, ownerList.body);
                 expect(findAll).toHaveBeenCalledOnce();
             } finally {
-                get.mockRestore();
+                claim.mockRestore();
             }
         } finally {
             findAll.mockRestore();
@@ -237,7 +238,7 @@ describe('Mission applications (HTTP and PostgreSQL)', () => {
             .set('Authorization', otherStudent.authorization)
             .expect(200)
             .expect(({ body }) =>
-                expect(body).toMatchObject([
+                expect(body.applications).toMatchObject([
                     { id: secondApplication.body.id, status: 'WITHDRAWN' },
                 ]),
             );
@@ -246,7 +247,7 @@ describe('Mission applications (HTTP and PostgreSQL)', () => {
             .set('Authorization', owner.authorization)
             .expect(200)
             .expect(({ body }) =>
-                expect(body[0]).toMatchObject({
+                expect(body.applications[0]).toMatchObject({
                     id: secondApplication.body.id,
                     status: 'WITHDRAWN',
                 }),
@@ -264,5 +265,55 @@ describe('Mission applications (HTTP and PostgreSQL)', () => {
         expect(
             (await MissionApplication.findByPk(application.id))?.status,
         ).toBe('ACCEPTED');
+    });
+
+    it('paginates both scopes and filters the full result without caching filtered pages', async () => {
+        const owner = await createActor();
+        const student = await createActor();
+        const helpers = new UserSpecHelper();
+        const missionHelper = new MissionSpecHelper();
+        const candidates = await Promise.all(Array.from({ length: 12 }, () => helpers.createUserSpec()));
+        const shared = await missionHelper.createMissionSpec({ authorId: owner.id, title: 'Réparation vélo' });
+        const others = await Promise.all(Array.from({ length: 12 }, () =>
+            missionHelper.createMissionSpec({ authorId: owner.id, title: 'Cours de maths' })));
+        const missionIds = [shared.id, ...others.map(({ id }) => id)];
+        const redis = getTestingModule().get<Redis>(getRedisConnectionToken());
+        const userKey = `mission_applications:page:user:${student.id}`;
+        const missionKey = `mission_applications:page:mission:${shared.id}`;
+        const http = request(app.getHttpServer());
+        const own = () => http.get('/mission-applications/me').set('Authorization', student.authorization);
+        const received = () => http.get(`/mission/${shared.id}/applications`).set('Authorization', owner.authorization);
+        try {
+            const [oldest] = await MissionApplication.bulkCreate([
+                { missionId: shared.id, userId: student.id, status: MissionApplicationStatus.ACCEPTED },
+                ...others.map(({ id }) => ({ missionId: id, userId: student.id })),
+                ...candidates.map(({ id }) => ({ missionId: shared.id, userId: id })),
+            ]);
+            for (const [list, key] of [[own, userKey], [received, missionKey]] as const) {
+                const { body: first } = await list().expect(200);
+                expect(first.applications).toHaveLength(12);
+                expect(first.nextCursor).toEqual(expect.any(String));
+                const cached = await redis.get(key);
+                expect(JSON.parse(cached!).items).toHaveLength(12);
+                const { body: last } = await list().query({ cursor: first.nextCursor }).expect(200);
+                expect(last).toMatchObject({ applications: [{ id: oldest.id }], nextCursor: null });
+                await list().query({ cursor: first.nextCursor, status: 'ACCEPTED' }).expect(400);
+                const { body: filtered } = await list().query({ status: 'ACCEPTED' }).expect(200);
+                expect(filtered).toMatchObject({ applications: [{ id: oldest.id }], nextCursor: null });
+                expect(await redis.get(key)).toBe(cached);
+            }
+            const { body: byTitle } = await own().query({ q: 'reparation VELO' }).expect(200);
+            expect(byTitle).toMatchObject({ applications: [{ id: oldest.id }], nextCursor: null });
+            const { body: byMission } = await own().query({ missionIds: String(shared.id) }).expect(200);
+            expect(byMission).toMatchObject({ applications: [{ id: oldest.id }], nextCursor: null });
+            await http.get(`/mission/${shared.id}/applications`).set('Authorization', student.authorization).expect(404);
+            await http.get('/mission-applications/me').expect(401);
+        } finally {
+            await redis.del(userKey, missionKey);
+            await MissionApplication.destroy({ where: { missionId: missionIds } });
+            await Promise.all([shared, ...others].map((mission) => mission.destroy({ force: true })));
+            const users = getTestingModule().get(UsersService);
+            await Promise.all([owner, student, ...candidates].map(({ id }) => users.delete(id)));
+        }
     });
 });

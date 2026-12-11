@@ -6,6 +6,7 @@ import { SequelizeModule } from '@nestjs/sequelize';
 import { AuthModule } from '../auth/auth.module.js';
 import { FileManagerService } from '../file/file-manager.service.js';
 import { S3Module } from '../s3/s3.module.js';
+import { CacheModule } from '../cache/cache.module.js';
 import { ConversationCacheModule } from '../messaging/conversation-cache.module.js';
 
 @Module({
@@ -14,6 +15,7 @@ import { ConversationCacheModule } from '../messaging/conversation-cache.module.
         forwardRef(() => AuthModule),
         S3Module,
         ConversationCacheModule,
+        CacheModule,
     ],
     providers: [UsersService, FileManagerService],
     exports: [UsersService],

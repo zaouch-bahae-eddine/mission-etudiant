@@ -1,15 +1,21 @@
 import { Injectable } from '@nestjs/common';
-import { InjectModel } from '@nestjs/sequelize';
+import { InjectConnection, InjectModel } from '@nestjs/sequelize';
+import { Sequelize } from 'sequelize-typescript';
 import { Mission, type MissionStatus } from './mission.model.js';
 import { type PaginationFilterDto } from '../pagination/pagination.js';
-import { col, fn, Op, where, type Order, type Transaction, type WhereOptions } from 'sequelize';
+import { cast, col, fn, Op, where, type Order, type Transaction, type WhereOptions } from 'sequelize';
 import { ConversationCacheService } from '../messaging/conversation-cache.service.js';
 import { CacheService } from '../cache/cache.service.js';
 import { MissionCategoriesRepository } from './mission-categories.repository.js';
 import type { MissionFeedDto } from './dto/mission.dto.js';
 
-const ownedMissionsKey = (authorId: number) => `missions:owner:v2:${authorId}`;
-const ownedMissionsTtl = 24 * 60 * 60;
+export const missionPageSize = 12;
+const ownedMissionsKey = (authorId: number) => `missions:owner:page:${authorId}`;
+const feedKey = (categoryId?: number) => `missions:feed:recent:${categoryId ?? 'all'}`;
+const ownedMissionsTtl = 300;
+const feedTtl = 30;
+const missionDetailKey = (id: number) => `missions:detail:${id}`;
+type MissionCacheScope = Pick<Mission, 'id' | 'authorId' | 'categoryId'>;
 const accents = 'àáâäãåçéèêëíìîïñóòôöõúùûüýÿ';
 const plainLetters = accents.normalize('NFD').replace(/\p{M}/gu, '');
 const feedOrder: Record<NonNullable<MissionFeedDto['sort']>, Order> = {
@@ -29,6 +35,7 @@ function containsText(column: 'title' | 'description' | 'location', text: string
 @Injectable()
 export class MissionsService {
   constructor(
+    @InjectConnection() private readonly sequelize: Sequelize,
     @InjectModel(Mission)
     private readonly missionModel: typeof Mission,
     private readonly conversationCache: ConversationCacheService,
@@ -55,7 +62,24 @@ export class MissionsService {
     });
   }
 
-  findFeedPage(page: number, pageSize: number, filters: MissionFeedDto) {
+  async findFeedPage(filters: MissionFeedDto, cursor?: { id: number; value: string }) {
+    const categoryIds = filters.categories ?? [];
+    const canCache = !cursor && (filters.sort ?? 'recent') === 'recent'
+      && !filters.q && !filters.city && !filters.postalCode && categoryIds.length <= 1;
+    const load = () => this.loadFeedPage(filters, cursor);
+    const { rows, hasMore } = canCache
+      ? await this.cache.getOrSet(feedKey(categoryIds[0]), load, feedTtl, { module: 'missions' })
+      : await load();
+    return {
+      rows: rows.map(({ data, value }) => ({
+        mission: this.missionModel.build(data, { isNewRecord: false }),
+        value,
+      })),
+      hasMore,
+    };
+  }
+
+  private async loadFeedPage(filters: MissionFeedDto, cursor?: { id: number; value: string }) {
     const conditions: WhereOptions[] = [];
     for (const word of new Set(filters.q?.split(/\s+/u) ?? [])) {
       const title = containsText('title', word);
@@ -71,85 +95,122 @@ export class MissionsService {
     }
     if (filters.categories?.length) conditions.push({ categoryId: { [Op.in]: filters.categories } });
 
-    return this.missionModel.findAndCountAll({
+    const sort = filters.sort ?? 'recent';
+    const byPrice = sort.startsWith('price');
+    if (cursor) {
+      const value = byPrice ? cursor.value : cast(cursor.value, 'timestamptz');
+      const field = col(byPrice ? 'price' : 'created_at');
+      const comparison = sort === 'oldest' || sort === 'price-asc' ? Op.gt : Op.lt;
+      conditions.push({ [Op.or]: [
+        where(field, comparison, value),
+        { [Op.and]: [where(field, Op.eq, value), { id: { [sort === 'oldest' ? Op.gt : Op.lt]: cursor.id } }] },
+      ] });
+    }
+    const rows = await this.missionModel.findAll({
       where: conditions.length ? { [Op.and]: conditions } : undefined,
-      order: feedOrder[filters.sort ?? 'recent'],
-      limit: pageSize,
-      offset: (page - 1) * pageSize,
+      order: feedOrder[sort],
+      attributes: byPrice ? undefined : {
+        include: [[fn('to_char', fn('timezone', 'UTC', col('created_at')), 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'), 'cursorTimestamp']],
+      },
+      limit: missionPageSize + 1,
     });
-  }
-
-  async findOne(id: number): Promise<Mission | null> {
-    return this.missionModel.findByPk(id);
-  }
-
-  async findOwnedPage(authorId: number, page: number, pageSize: number) {
-    const missions = await this.cache.getOrSet(ownedMissionsKey(authorId), async () => {
-      const rows = await this.missionModel.findAll({ where: { authorId }, order: [['id', 'DESC']] });
-      return rows.map((row) => row.get({ plain: true }));
-    }, ownedMissionsTtl, { protectInvalidation: true });
-    const offset = (page - 1) * pageSize;
     return {
-      rows: missions.slice(offset, offset + pageSize).map((mission) =>
-        this.missionModel.build(mission, { isNewRecord: false })),
-      count: missions.length,
+      rows: rows.slice(0, missionPageSize).map((mission) => {
+        const { cursorTimestamp, ...data } = mission.get({ plain: true });
+        return { data, value: byPrice ? String(mission.price) : String(cursorTimestamp) };
+      }),
+      hasMore: rows.length > missionPageSize,
     };
   }
 
-  invalidateOwnedMissions(authorId: number) {
-    return this.cache.invalidate(ownedMissionsKey(authorId));
+  async findOne(id: number): Promise<Mission | null> {
+    const data = await this.cache.getOrSet(missionDetailKey(id), async () => {
+      const row = await this.missionModel.findByPk(id);
+      return row?.get({ plain: true }) ?? null;
+    }, 60, { module: 'missions' });
+    return data ? this.missionModel.build(data, { isNewRecord: false }) : null;
+  }
+
+  async findOwnedPage(authorId: number, page: number, pageSize = missionPageSize) {
+    const load = async () => {
+      const { rows, count } = await this.findPage(page, pageSize, authorId);
+      return { rows: rows.map((row) => row.get({ plain: true })), count };
+    };
+    const { rows, count } = page === 1 && pageSize === missionPageSize
+      ? await this.cache.getOrSet(ownedMissionsKey(authorId), load, ownedMissionsTtl, { module: 'missions' })
+      : await load();
+    return {
+      rows: rows.map((data) => this.missionModel.build(data, { isNewRecord: false })),
+      count,
+    };
+  }
+
+  private invalidatePages(...scopes: MissionCacheScope[]) {
+    const keys = new Set([feedKey()]);
+    for (const { id, authorId, categoryId } of scopes) {
+      keys.add(missionDetailKey(id));
+      keys.add(ownedMissionsKey(authorId));
+      if (categoryId != null) keys.add(feedKey(categoryId));
+    }
+    return this.cache.invalidate(...keys);
   }
 
   async create(mission: Partial<Mission>, transaction?: Transaction): Promise<Mission> {
     if (mission.categoryId != null) await this.categories.requireExisting(mission.categoryId, transaction);
     const created = await this.missionModel.create(mission, { transaction });
     if (transaction) {
-      transaction.afterCommit(() => this.invalidateOwnedMissions(created.authorId));
+      const { id, authorId, categoryId } = created;
+      transaction.afterCommit(() => this.invalidatePages({ id, authorId, categoryId }));
     } else {
-      await this.invalidateOwnedMissions(created.authorId);
+      await this.invalidatePages(created);
     }
     return created;
   }
 
   async update(id: number, mission: Partial<Mission>, authorId?: number): Promise<Mission | null> {
-    if (mission.categoryId != null) await this.categories.requireExisting(mission.categoryId);
-    const previousAuthor = mission.authorId === undefined ? undefined : (await this.findOne(id))?.authorId;
-    const [, missions] = await this.missionModel.update(mission, {
-      where: authorId === undefined ? { id } : { id, authorId },
-      returning: true,
-    });
-    const updated = missions[0];
-    if (!updated) return null;
-    const authors = new Set([updated.authorId, previousAuthor ?? updated.authorId]);
-    await Promise.all([
-      this.cache.invalidate(...[...authors].map(ownedMissionsKey)),
-      this.conversationCache.invalidateForMission(id),
-    ]);
+    const updated = await this.updateMission(id, mission, authorId);
+    if (updated) await this.conversationCache.invalidateForMission(id);
     return updated;
   }
 
-  async updateStatus(id: number, status: MissionStatus, authorId: number): Promise<Mission | null> {
-    const [, missions] = await this.missionModel.update({ status }, {
-      where: { id, authorId },
-      returning: true,
+  updateStatus(id: number, status: MissionStatus, authorId: number): Promise<Mission | null> {
+    return this.updateMission(id, { status }, authorId);
+  }
+
+  private async updateMission(id: number, changes: Partial<Mission>, authorId?: number) {
+    const result = await this.sequelize.transaction(async (transaction) => {
+      if (changes.categoryId != null) await this.categories.requireExisting(changes.categoryId, transaction);
+      const mission = await this.findForUpdate(id, authorId, transaction);
+      if (!mission) return null;
+      const previous = { id, authorId: mission.authorId, categoryId: mission.categoryId };
+      const updated = await mission.update(changes, { transaction });
+      return { previous, updated };
     });
-    const updated = missions[0];
-    if (!updated) return null;
-    await this.invalidateOwnedMissions(updated.authorId);
-    return updated;
+    if (!result) return null;
+    await this.invalidatePages(result.previous, result.updated);
+    return result.updated;
   }
 
   async delete(id: number, authorId?: number): Promise<boolean> {
-    const owner = authorId ?? (await this.findOne(id))?.authorId;
-    if (owner === undefined) return false;
-    const deletedRows = await this.missionModel.destroy({
-      where: { id, authorId: owner },
+    const deleted = await this.sequelize.transaction(async (transaction) => {
+      const mission = await this.findForUpdate(id, authorId, transaction);
+      if (!mission) return null;
+      await mission.destroy({ transaction });
+      return mission;
     });
-    if (!deletedRows) return false;
+    if (!deleted) return false;
     await Promise.all([
-      this.invalidateOwnedMissions(owner),
+      this.invalidatePages(deleted),
       this.conversationCache.invalidateForMission(id),
     ]);
     return true;
+  }
+
+  private findForUpdate(id: number, authorId: number | undefined, transaction: Transaction) {
+    return this.missionModel.findOne({
+      where: authorId === undefined ? { id } : { id, authorId },
+      transaction,
+      lock: transaction.LOCK.UPDATE,
+    });
   }
 }

@@ -26,11 +26,12 @@ export class ConversationParticipantsRepository {
         return this.model.findAll({ where: { userId }, transaction });
     }
 
-    async markRead(conversationId: string, userId: string, messageId: string): Promise<boolean> {
+    async markRead(conversationId: string, userId: string, messageId: string, transaction?: Transaction): Promise<boolean> {
         const [updated] = await this.model.update({
             lastReadMessageId: messageId,
             lastReadAt: new Date(),
         }, {
+            transaction,
             where: {
                 conversationId,
                 userId,

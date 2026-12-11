@@ -1,7 +1,9 @@
-import { NestFactory } from '@nestjs/core';
-import { AppModule, ObserveInstrument } from './app.module.js';
+import { startTelemetry } from './telemetry.js';
 
 async function bootstrap() {
+  await startTelemetry('mission-etudiant-api');
+  const { NestFactory } = await import('@nestjs/core');
+  const { AppModule, ObserveInstrument } = await import('./app.module.js');
   const app = await NestFactory.create(AppModule, {
     instrument: ObserveInstrument,
   });

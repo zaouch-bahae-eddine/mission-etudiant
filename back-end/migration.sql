@@ -255,4 +255,10 @@ CREATE TABLE
         deleted_at TIMESTAMPTZ
     );
 
-CREATE INDEX idx_messages_history ON messages (conversation_id, id DESC);
+CREATE INDEX idx_messages_history ON messages (conversation_id, id DESC)
+WHERE
+    deleted_at IS NULL;
+
+CREATE INDEX idx_participants_active_user ON conversation_participants (user_id, conversation_id)
+WHERE
+    deleted_at IS NULL;

@@ -1,5 +1,44 @@
 
 services:
+  redisinsight:
+    image: redis/redisinsight:latest
+    ports:
+      - "127.0.0.1:5540:5540"
+    environment:
+      RI_REDIS_HOST: redis
+      RI_REDIS_PORT: "6379"
+      RI_REDIS_ALIAS: mission-etudiant-dev
+    depends_on:
+      - redis
+    volumes:
+      - redisinsight_data:/data
+
+  jaeger:
+    image: cr.jaegertracing.io/jaegertracing/jaeger:2.12.0
+    ports:
+      - "127.0.0.1:16686:16686"
+      - "127.0.0.1:4318:4318"
+
+  postgres:
+    command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "dev", "-d", "nestjs_db"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  postgres-statements:
+    image: postgres:17
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: dev123
+    command: ["psql", "-h", "postgres", "-U", "dev", "-d", "nestjs_db", "-v", "ON_ERROR_STOP=1", "-c", "CREATE EXTENSION IF NOT EXISTS pg_stat_statements;"]
+
   ocr:
     ports:
       - "127.0.0.1:8001:8001"
+
+volumes:
+  redisinsight_data:

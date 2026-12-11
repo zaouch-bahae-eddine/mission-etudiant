@@ -1,27 +1,33 @@
 <script setup lang="ts">
 import { PhArrowsClockwise, PhCaretLeft, PhCaretRight, PhChatCircleDots, PhPaperPlaneRight, PhShareNetwork } from "@phosphor-icons/vue";
-import { ref, useId, watch } from "vue";
-import { useRouter } from "vue-router";
+import { computed, ref, useId, watch } from "vue";
+import { useRoute, useRouter } from "vue-router";
 import Button from "primevue/button";
 import Dialog from "primevue/dialog";
 import Message from "primevue/message";
 import Select from "primevue/select";
-import Textarea from "primevue/textarea";
 import { useToast } from "primevue/usetoast";
 import { useMessagingSocket } from "../messaging";
+import { useMissionCover, type MissionImage } from "../missionImages";
+import { missionFeedFilterQuery, readMissionFeedFilters } from "../missionFeedFilters";
 import { Routes } from "../router";
 import { useSessionStore } from "../stores/session";
 import MissionCategoryLabel from "./MissionCategoryLabel.vue";
+import ConversationMissionHeader from "./ConversationMissionHeader.vue";
+import MessageInput from "./MessageInput.vue";
+import PublicStudentAvatar from "./PublicStudentAvatar.vue";
 
-type MissionOption = { id: number; title: string; categoryId?: number | null };
+type MissionOption = { id: number; title: string; categoryId?: number | null; images?: MissionImage[] };
 const props = defineProps<{
   mission?: MissionOption;
   recipientId: string | number;
   recipientName?: string | null;
+  recipientAvatarUrl?: string | null;
   share?: boolean;
   conversationId?: string;
 }>();
 const router = useRouter();
+const route = useRoute();
 const toast = useToast();
 const session = useSessionStore();
 const { connected, connectionError, connect, close, request } = useMessagingSocket();
@@ -34,9 +40,28 @@ const options = ref<MissionOption[]>();
 const nextPage = ref(false);
 const missionId = ref<number>();
 const missionError = ref("");
+let confirmedSend: { summary: string; detail?: string } | undefined;
 const formId = useId();
 const emit = defineEmits<{ started: [conversationId: string] }>();
-const buttonLabel = props.share ? "Proposer une mission" : "Envoyer un message";
+const buttonLabel = props.share ? "Proposer une mission" : "Contacter";
+const recipientLabel = computed(() => props.recipientName?.trim() || (props.share ? "Destinataire" : "Auteur de la mission"));
+const selectedMission = computed(() => props.mission ?? options.value?.find(({ id }) => id === missionId.value));
+const missionLink = computed(() => {
+  if (!selectedMission.value) return;
+  const sameDetail = route.name === Routes.MISSION_DETAILS.name
+    && String(route.params.id) === String(selectedMission.value.id);
+  return {
+    name: Routes.MISSION_DETAILS.name,
+    params: { id: selectedMission.value.id },
+    query: sameDetail ? route.query : route.name === Routes.MISSIONS.name
+      ? { ...missionFeedFilterQuery(readMissionFeedFilters(route.query)), fromFeed: "1" }
+      : { conversation: props.conversationId || undefined },
+  };
+});
+const missionCover = useMissionCover(
+  computed(() => open.value ? selectedMission.value?.id : undefined),
+  computed(() => selectedMission.value?.images),
+);
 
 watch([open, page, () => props.recipientId], async ([visible, currentPage], _, onCleanup) => {
   if (!visible || props.mission) return;
@@ -66,12 +91,24 @@ function show() {
     void router.push({ name: Routes.MESSAGES.name, query: { conversation: props.conversationId } });
     return;
   }
-  draft.value = "";
+  draft.value = props.share ? "" : "Bonjour ! Est-ce que la mission est toujours disponible ? Elle m’intéresse beaucoup et je suis motivé pour la réaliser. Je serais ravi d’en discuter avec vous. Merci !";
   error.value = "";
   page.value = 1;
   missionId.value = props.mission?.id;
   open.value = true;
   connect();
+}
+
+function followMission(event: MouseEvent) {
+  if (!event.button && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && !sending.value) {
+    open.value = false;
+  }
+}
+
+function showConfirmation() {
+  if (!confirmedSend) return;
+  toast.add({ ...confirmedSend, group: "messaging", severity: "success", life: 5000 });
+  confirmedSend = undefined;
 }
 
 async function submit() {
@@ -86,14 +123,14 @@ async function submit() {
       recipientId: String(props.recipientId),
       content: content || undefined,
     });
+    confirmedSend = {
+      summary: props.share ? "Mission envoyée" : "Message envoyé",
+      detail: props.share ? undefined : props.recipientName?.trim()
+        ? `Ton message a bien été envoyé à ${props.recipientName.trim()}.`
+        : "Ton message a bien été envoyé.",
+    };
     emit("started", conversation.id);
     open.value = false;
-    toast.add({
-      group: "messaging",
-      severity: "success",
-      summary: props.share ? "Mission envoyée" : "Message envoyé",
-      life: 3500,
-    });
   } catch {
     error.value = "L’envoi n’a pas pu être confirmé. Consulte ta messagerie avant de réessayer.";
   } finally {
@@ -110,14 +147,20 @@ async function submit() {
     <template #icon><PhShareNetwork v-if="share" class="size-4 shrink-0" aria-hidden="true" /><PhChatCircleDots v-else class="size-4 shrink-0" aria-hidden="true" /></template>
   </Button>
   <Dialog
-    v-model:visible="open" :header="share ? buttonLabel : 'Premier message à l’auteur'" modal
+    v-model:visible="open" :aria-label="recipientLabel" modal
     class="w-[min(94vw,30rem)]" :closable="!sending" :close-on-escape="!sending"
+    @after-hide="showConfirmation"
   >
-    <form class="grid gap-3" @submit.prevent="submit">
-      <p v-if="recipientName" class="text-sm text-slate-600">À {{ recipientName }}</p>
-      <p v-if="mission" class="break-words font-semibold">{{ mission.title }}</p>
-      <MissionCategoryLabel v-if="mission" :category-id="mission.categoryId" />
-      <template v-else>
+    <template #header>
+      <div class="flex min-w-0 items-center gap-3">
+        <PublicStudentAvatar :name="recipientLabel" :url="recipientAvatarUrl ?? null" class="size-11 text-sm" />
+        <h2 tabindex="-1" autofocus class="min-w-0 wrap-anywhere text-lg font-bold text-slate-950 focus:outline-none">
+          {{ recipientLabel }}
+        </h2>
+      </div>
+    </template>
+    <form class="grid gap-4" @submit.prevent="submit">
+      <template v-if="!mission">
         <Message v-if="missionError" severity="error">{{ missionError }}</Message>
         <p v-else-if="!options" role="status">Chargement de tes missions…</p>
         <p v-else-if="!options.length">Tu dois d’abord publier une mission.</p>
@@ -144,8 +187,12 @@ async function submit() {
           </div>
         </template>
       </template>
-      <label :for="`${formId}-text`" class="text-sm font-semibold">{{ share ? "Message (facultatif)" : "Premier message" }}</label>
-      <Textarea :id="`${formId}-text`" v-model="draft" rows="3" maxlength="4000" :required="!share" :disabled="sending" />
+      <ConversationMissionHeader
+        v-if="selectedMission" :title="selectedMission.title"
+        :category-id="selectedMission.categoryId" :image-url="missionCover" :to="sending ? undefined : missionLink"
+        @click="followMission"
+      />
+      <MessageInput v-model="draft" :label="share ? 'Message facultatif' : 'Ton message'" :disabled="sending" />
       <Message v-if="connectionError || error" severity="error">{{ connectionError || error }}</Message>
       <p v-else-if="!connected" role="status" class="text-sm text-slate-600">Connexion à la messagerie…</p>
       <div class="flex flex-wrap justify-end gap-2">

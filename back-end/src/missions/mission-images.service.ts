@@ -62,7 +62,7 @@ export class MissionImagesService {
     async add(missionId: number, authorId: number, files: Express.Multer.File[]) {
         if (!files.length) throw new BadRequestException('Ajoutez au moins une image.');
         await this.validateFiles(files);
-        const added = await this.withUploadCleanup(async (transaction, uploaded) => {
+        return this.withUploadCleanup(async (transaction, uploaded) => {
             await this.lockOwnedMission(missionId, authorId, transaction);
             const existing = await this.images.findAll({
                 attributes: ['position'],
@@ -74,8 +74,6 @@ export class MissionImagesService {
             }
             return this.storeImages(missionId, files, existing, transaction, uploaded);
         });
-        await this.missionsService.invalidateOwnedMissions(authorId);
-        return added;
     }
 
     async remove(missionId: number, imageId: string, authorId: number) {
@@ -88,7 +86,6 @@ export class MissionImagesService {
                 throw new ServiceUnavailableException('Impossible de supprimer le fichier. Réessayez.');
             });
         });
-        await this.missionsService.invalidateOwnedMissions(authorId);
     }
 
     async attachImages(missions: Mission[]) {

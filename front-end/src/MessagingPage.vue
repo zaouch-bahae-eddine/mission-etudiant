@@ -1,19 +1,19 @@
 <script setup lang="ts">
-import { PhArrowLeft, PhArrowRight, PhArrowsClockwise, PhBriefcase, PhCaretUp, PhMagnifyingGlass, PhMapPin } from "@phosphor-icons/vue";
+import { PhArrowLeft, PhArrowRight, PhArrowsClockwise, PhBriefcase, PhCaretUp, PhCheck, PhMagnifyingGlass, PhMapPin } from "@phosphor-icons/vue";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
-import Badge from "primevue/badge";
 import Button from "primevue/button";
 import Dialog from "primevue/dialog";
 import InputText from "primevue/inputtext";
 import Message from "primevue/message";
 import messagingMascot from "./assets/Mascotte-taupe-messagerie-mobile.png";
 import MessageComposer from "./components/MessageComposer.vue";
+import ConversationMissionHeader from "./components/ConversationMissionHeader.vue";
 import MissionSchedule from "./components/MissionSchedule.vue";
-import MissionCategoryLabel from "./components/MissionCategoryLabel.vue";
 import PageHeader from "./components/PageHeader.vue";
 import PublicStudentAvatar from "./components/PublicStudentAvatar.vue";
-import { locationMapUrl, useMessagingSocket, type ChatMessage, type SharedLocation } from "./messaging";
+import { compareMessagingIds as compareIds, locationMapUrl, mergeConversations, useMessagingSocket, type ChatMessage, type Conversation, type SharedLocation } from "./messaging";
+import { useMissionCover } from "./missionImages";
 import { Routes } from "./router";
 import { useMessagingCache } from "./stores/messagingCache";
 import { useSessionStore } from "./stores/session";
@@ -23,17 +23,93 @@ const route = useRoute();
 const { socket, connected, connectionError, connect, request } = useMessagingSocket();
 const cache = useMessagingCache();
 const sessionStore = useSessionStore();
-const { conversations, userId, listError } = storeToRefs(cache);
+const { conversations, linkedConversation, userId, listError, listCursor, listRevision, loadingMore } = storeToRefs(cache);
 const nameSearch = ref("");
-function searchableName(value: string) {
-  return value.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase("fr");
-}
+const search = computed(() => nameSearch.value.trim());
+const unreadOnly = ref(false);
+const filteredList = computed(() => !!search.value || unreadOnly.value);
+const searchResults = ref<Conversation[]>([]);
+const searchCursor = ref<string | null>(null);
+const searchLoading = ref(false);
+const searchError = ref(false);
+let searchVersion = 0;
+let searchPageCount = 1;
 const matchingConversations = computed(() => {
-  const query = searchableName(nameSearch.value.trim());
-  return conversations.value?.filter(({ recipientName }) => searchableName(recipientName || "Utilisateur").includes(query)) ?? [];
+  if (!filteredList.value) return conversations.value ?? [];
+  const live = new Map(conversations.value?.map((row) => [row.id, row]));
+  return mergeConversations(searchResults.value.map((row) => {
+    const current = live.get(row.id);
+    return current && compareIds(current.lastMessage?.id ?? "0", row.lastMessage?.id ?? "0") >= 0 ? current : row;
+  }).filter((row) => !unreadOnly.value || row.unreadCount > 0));
 });
+const moreConversations = computed(() => filteredList.value ? searchCursor.value : listCursor.value);
 const selection = computed(() => typeof route.query.conversation === "string" ? route.query.conversation : "");
-const current = computed(() => conversations.value?.find(({ id }) => id === selection.value));
+const current = computed(() => conversations.value?.find(({ id }) => id === selection.value)
+  ?? (linkedConversation.value?.id === selection.value ? linkedConversation.value : undefined));
+const missionCover = useMissionCover(computed(() => current.value?.missionAvailable ? current.value.missionId : undefined));
+
+watch([selection, connected, () => sessionStore.session], async ([id, online], _, onCleanup) => {
+  linkedConversation.value = undefined;
+  if (!online || !/^[1-9]\d{0,18}$/.test(id)) return;
+  let active = true;
+  onCleanup(() => { active = false; });
+  try {
+    const result = await request("conversation:list", { conversationId: id });
+    if (active) {
+      userId.value = result.userId;
+      linkedConversation.value = result.conversations[0];
+    }
+  } catch {
+    // The conversation can still be opened from the list when it loads.
+  }
+}, { immediate: true });
+
+async function loadSearch(cursor?: string) {
+  const version = ++searchVersion;
+  searchLoading.value = true;
+  searchError.value = false;
+  try {
+    const filters = { search: search.value || undefined, unreadOnly: unreadOnly.value || undefined };
+    let rows = cursor ? searchResults.value : [];
+    let result = await request("conversation:list", { ...filters, cursor });
+    for (let page = 1; ; page++) {
+      if (version !== searchVersion) return;
+      rows = mergeConversations(rows, result.conversations);
+      if (cursor || page >= searchPageCount || !result.nextCursor) break;
+      result = await request("conversation:list", { ...filters, cursor: result.nextCursor });
+    }
+    searchResults.value = rows;
+    searchCursor.value = result.nextCursor;
+    if (cursor) searchPageCount++;
+  } catch {
+    if (version === searchVersion) searchError.value = true;
+  } finally {
+    if (version === searchVersion) searchLoading.value = false;
+  }
+}
+
+watch([search, unreadOnly, connected, listRevision], ([query, unread, online], [previousQuery, previousUnread, previouslyOnline], onCleanup) => {
+  searchVersion++;
+  if (query !== previousQuery || unread !== previousUnread || online !== previouslyOnline) {
+    searchResults.value = [];
+    searchCursor.value = null;
+    searchPageCount = 1;
+  }
+  searchLoading.value = false;
+  searchError.value = false;
+  if ((!query && !unread) || !online) return;
+  searchLoading.value = true;
+  const timer = setTimeout(() => void loadSearch(), query !== previousQuery ? 200 : 0);
+  onCleanup(() => clearTimeout(timer));
+}, { flush: "sync" });
+
+function loadMoreConversations() {
+  if (filteredList.value) {
+    if (searchCursor.value) void loadSearch(searchCursor.value);
+  } else {
+    void cache.loadMore((cursor) => request("conversation:list", { cursor }));
+  }
+}
 const viewingProfile = computed(() => route.query.profil === "1" && !!current.value?.recipientId);
 const recipientProfileLink = computed(() => {
   const conversation = current.value;
@@ -60,7 +136,7 @@ const sharedLocation = ref<SharedLocation | null>(null);
 const photoPreview = ref<string | null>(null);
 const loading = ref(false);
 const sending = ref(false);
-const hasOlder = computed(() => cache.histories.get(selection.value)?.hasOlder ?? false);
+const historyCursor = computed(() => cache.histories.get(selection.value)?.nextCursor);
 const historyError = ref("");
 const failedHistoryCursor = ref<string>();
 const sendError = ref("");
@@ -77,11 +153,16 @@ const pageSize = 50;
 const olderMessagesThreshold = 160;
 let historyVersion = 0;
 const date = new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium", timeStyle: "short" });
-const euro = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR" });
+const conversationTime = new Intl.DateTimeFormat("fr-FR", { hour: "2-digit", minute: "2-digit" });
 
-function compareIds(a: string, b: string) {
-  return a.length - b.length || a.localeCompare(b);
+function messagePreview(message?: ChatMessage | null) {
+  const content = message?.content;
+  if (!content || typeof content === "string") return content ?? "";
+  return content.text || ("type" in content
+    ? content.type === "photo" ? "Photo" : "Position partagée"
+    : "Mission partagée");
 }
+const euro = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR" });
 
 function toggleDate(id: string) {
   if (!expandedDates.value.delete(id)) expandedDates.value.add(id);
@@ -97,9 +178,13 @@ function clickMessage(event: MouseEvent, id: string) {
   toggleDate(id);
 }
 
+const recipientReadId = computed(() => current.value?.recipientLastReadMessageId ?? "0");
 const lastSeenMessageId = computed(() => {
-  const newestMessage = history.value[history.value.length - 1];
-  if (newestMessage?.senderId === userId.value) return current.value?.recipientLastReadMessageId;
+  const messages = history.value;
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index];
+    if (message?.senderId === userId.value && compareIds(message.id, recipientReadId.value) <= 0) return message.id;
+  }
 });
 
 async function markVisibleMessagesRead() {
@@ -164,24 +249,24 @@ watch(transcript, (panel) => {
 }, { flush: "post" });
 
 function loadList() {
-  return cache.refreshList(() => request("conversation:list", {}));
+  return cache.refreshList((cursor) => request("conversation:list", { cursor }));
 }
 
-async function loadHistory(beforeId?: string) {
+async function loadHistory(cursor?: string) {
   const conversationId = current.value?.id;
-  if (!connected.value || !conversationId || (beforeId && loading.value)) return;
+  if (!connected.value || !conversationId || (cursor && loading.value)) return;
   const version = ++historyVersion;
   loading.value = true;
   historyError.value = "";
   failedHistoryCursor.value = undefined;
   try {
-    const { messages } = await request("message:history", { conversationId, beforeId, limit: pageSize });
+    const { messages, nextCursor } = await request("message:history", { conversationId, cursor, limit: pageSize });
     if (version !== historyVersion || selection.value !== conversationId) return;
-    cache.storeHistory(conversationId, messages, pageSize, beforeId);
+    cache.storeHistory(conversationId, messages, nextCursor, cursor);
   } catch {
     if (version === historyVersion) {
-      failedHistoryCursor.value = beforeId;
-      historyError.value = beforeId
+      failedHistoryCursor.value = cursor;
+      historyError.value = cursor
         ? "Impossible de charger les messages précédents."
         : "Impossible de charger les messages.";
     }
@@ -191,8 +276,7 @@ async function loadHistory(beforeId?: string) {
 }
 
 function loadOlderMessages() {
-  const oldest = history.value[0];
-  if (hasOlder.value && oldest) void loadHistory(oldest.id);
+  if (historyCursor.value) void loadHistory(historyCursor.value);
 }
 
 function onTranscriptScroll() {
@@ -348,81 +432,99 @@ onBeforeUnmount(() => {
     </div>
     <p v-else-if="!connected && !conversations" role="status" class="text-sm text-slate-600">Connexion à la messagerie…</p>
     <p v-else-if="!conversations" role="status" class="text-sm text-slate-600">Chargement des conversations…</p>
-    <p v-if="conversations?.length === 0" class="rounded-2xl border border-slate-200 bg-white p-5 text-slate-700">
-      Tu n’as encore aucune conversation.
-    </p>
-    <div v-else-if="conversations?.length" v-show="!viewingProfile" class="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-4 md:grid-cols-[minmax(12rem,1fr)_minmax(0,2fr)]">
+    <div v-if="conversations || current" v-show="!viewingProfile" class="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-4 md:grid-cols-[minmax(0,320px)_minmax(0,1fr)]">
       <nav
-        aria-label="Conversations"
-        class="min-h-0 grid-rows-[auto_minmax(0,1fr)] gap-2 rounded-2xl border border-slate-200 bg-white p-2 md:grid"
+        aria-labelledby="conversation-list-title"
+        class="min-h-0 grid-rows-[auto_minmax(0,1fr)] overflow-hidden rounded-2xl border border-violet-100 bg-white shadow-sm md:grid"
         :class="selection ? 'hidden' : 'grid'"
       >
-        <div class="relative min-w-0">
-          <PhMagnifyingGlass class="pointer-events-none absolute top-1/2 left-3 z-10 size-4 -translate-y-1/2 text-slate-500" aria-hidden="true" />
-          <InputText
-            v-model="nameSearch" type="search" aria-label="Rechercher une conversation par nom"
-            placeholder="Rechercher par nom" class="min-w-0 w-full pl-9!"
-          />
-        </div>
-        <div class="grid content-start gap-1 overflow-y-auto overscroll-contain">
+        <header class="grid min-w-0 gap-3 border-b border-violet-100 bg-violet-50/50 px-4 py-4">
+          <h2 id="conversation-list-title" class="text-xl font-semibold tracking-tight text-violet-950">Messages</h2>
+          <div class="relative min-w-0">
+            <PhMagnifyingGlass class="pointer-events-none absolute top-1/2 left-3 z-10 size-4 -translate-y-1/2 text-violet-500" aria-hidden="true" />
+            <InputText
+              v-model="nameSearch" type="search" maxlength="120" aria-label="Rechercher une conversation par nom"
+              placeholder="Rechercher par nom" class="min-w-0 w-full rounded-full! border-violet-200! bg-white! py-2! pl-9! text-sm!"
+            />
+          </div>
+          <div class="flex gap-1.5" role="group" aria-label="Filtrer les conversations">
+            <button
+              v-for="filter in [{ label: 'Toutes', unread: false }, { label: 'Non lues', unread: true }]" :key="filter.label"
+              type="button" :aria-pressed="unreadOnly === filter.unread"
+              class="rounded-full px-3 py-1 text-xs font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-500"
+              :class="unreadOnly === filter.unread ? 'bg-violet-200/80 text-violet-950' : 'text-violet-700 hover:bg-violet-100'"
+              @click="unreadOnly = filter.unread"
+            >{{ filter.label }}</button>
+          </div>
+        </header>
+        <div class="grid content-start gap-0.5 overflow-y-auto overscroll-contain p-2 [scrollbar-color:#ddd6fe_transparent] [scrollbar-width:thin]">
           <RouterLink
             v-for="conversation in matchingConversations" :key="conversation.id"
             :to="{ query: { conversation: conversation.id } }"
             :aria-current="conversation.id === selection ? 'true' : undefined"
-            class="flex min-w-0 items-center gap-3 rounded-xl p-3 hover:bg-violet-50"
-            :class="{ 'bg-violet-100': conversation.id === selection }"
+            class="grid h-[76px] min-w-0 grid-cols-[44px_minmax(0,1fr)] items-center gap-3 rounded-xl px-2.5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-violet-500"
+            :class="conversation.id === selection ? 'bg-violet-100 hover:bg-violet-100/80' : 'hover:bg-violet-50'"
           >
             <PublicStudentAvatar
-              :name="conversation.recipientName" :url="conversation.recipientAvatarUrl" class="size-10 text-sm"
+              :name="conversation.recipientName" :url="conversation.recipientAvatarUrl" class="size-11 text-sm"
             />
-            <span class="grid min-w-0 gap-1 wrap-anywhere">
-              <span class="font-semibold">{{ conversation.recipientName || "Utilisateur" }}</span>
-              <span class="text-sm text-slate-600">{{ conversation.missionTitle }}</span>
-              <MissionCategoryLabel :category-id="conversation.missionCategoryId" />
-              <span v-if="conversation.lastMessage" class="truncate text-sm text-slate-600">
-                {{ typeof conversation.lastMessage.content === "string" ? conversation.lastMessage.content
-                  : conversation.lastMessage.content.text || ("type" in conversation.lastMessage.content
-                    ? conversation.lastMessage.content.type === "photo" ? "Photo" : "Position partagée"
-                    : "Mission partagée") }}
+            <span class="grid min-w-0 gap-0.5">
+              <span class="flex min-w-0 items-baseline justify-between gap-2">
+                <span class="truncate text-sm font-semibold text-slate-950">{{ conversation.recipientName || "Utilisateur" }}</span>
+                <time
+                  v-if="conversation.lastMessage" :datetime="conversation.lastMessage.createdAt"
+                  :title="date.format(new Date(conversation.lastMessage.createdAt))"
+                  class="shrink-0 text-[11px] tabular-nums text-slate-500"
+                >{{ conversationTime.format(new Date(conversation.lastMessage.createdAt)) }}</time>
+              </span>
+              <span class="truncate text-xs leading-4 text-violet-700">{{ conversation.missionTitle }}</span>
+              <span class="flex min-h-5 min-w-0 items-center justify-between gap-2">
+                <span class="min-w-0 truncate text-xs leading-5 text-slate-600">{{ messagePreview(conversation.lastMessage) }}</span>
+                <template v-if="conversation.unreadCount > 0">
+                  <span class="grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-violet-700 px-1 text-[10px] font-semibold tabular-nums text-white" aria-hidden="true">
+                    {{ conversation.unreadCount > 99 ? "99+" : conversation.unreadCount }}
+                  </span>
+                  <span class="sr-only">{{ conversation.unreadCount }} {{ conversation.unreadCount === 1 ? 'message non lu' : 'messages non lus' }}</span>
+                </template>
               </span>
             </span>
-            <template v-if="conversation.unreadCount > 0">
-              <Badge :value="conversation.unreadCount > 99 ? '99+' : conversation.unreadCount" severity="danger" class="ml-auto shrink-0" aria-hidden="true" />
-              <span class="sr-only">{{ conversation.unreadCount }} {{ conversation.unreadCount === 1 ? 'message non lu' : 'messages non lus' }}</span>
-            </template>
           </RouterLink>
-          <p v-if="!matchingConversations.length" role="status" class="p-3 text-sm text-slate-600">
-            Aucune conversation ne correspond à ce nom.
+          <div v-if="searchError" class="grid justify-items-start gap-2 p-2">
+            <Message severity="error">Impossible de charger les conversations filtrées.</Message>
+            <Button label="Réessayer" size="small" outlined @click="loadSearch(searchCursor ?? undefined)" />
+          </div>
+          <p v-else-if="searchLoading && !matchingConversations.length" role="status" class="p-3 text-sm text-slate-600">Chargement…</p>
+          <p v-else-if="!matchingConversations.length && !moreConversations" role="status" class="p-3 text-sm text-slate-600">
+            {{ search ? "Aucune conversation ne correspond à cette recherche." : unreadOnly ? "Aucune conversation non lue." : "Tu n’as encore aucune conversation." }}
           </p>
+          <Button
+            v-if="moreConversations && !searchError" label="Charger plus de conversations" size="small" text
+            :disabled="!connected" :loading="filteredList ? searchLoading : loadingMore" @click="loadMoreConversations"
+          />
         </div>
       </nav>
-      <section v-if="current" class="grid min-h-0 min-w-0 grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden rounded-2xl border border-slate-200 bg-white">
-        <header class="flex items-center gap-3 border-b border-slate-200 p-2">
+      <section v-if="current" class="grid min-h-0 min-w-0 grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden rounded-2xl border border-violet-100 bg-white">
+        <header class="grid items-center gap-1.5 border-b border-violet-100 px-2.5 py-1.5 xl:grid-cols-2">
           <div class="min-w-0 wrap-anywhere">
             <RouterLink
               v-if="recipientProfileLink" :to="recipientProfileLink"
-              class="flex w-fit items-center gap-3 rounded-lg text-violet-900 hover:bg-violet-50 focus-visible:bg-violet-50 focus-visible:outline-2 focus-visible:outline-offset-2 p-1"
+              class="flex w-fit items-center gap-2 rounded-lg px-1 py-0.5 text-violet-900 hover:bg-violet-50 focus-visible:bg-violet-50 focus-visible:outline-2 focus-visible:outline-offset-2"
             >
-              <PublicStudentAvatar :name="current.recipientName" :url="current.recipientAvatarUrl" class="size-11 text-sm" />
-              <h2 class="min-w-0 wrap-anywhere text-lg font-bold">{{ current.recipientName || "Utilisateur" }}</h2>
+              <PublicStudentAvatar :name="current.recipientName" :url="current.recipientAvatarUrl" class="size-8 text-xs" />
+              <h2 class="min-w-0 wrap-anywhere text-base font-semibold">{{ current.recipientName || "Utilisateur" }}</h2>
             </RouterLink>
-            <h2 v-else class="text-lg font-bold">{{ current.recipientName || "Utilisateur" }}</h2>
-            <RouterLink
-              v-if="missionLink" :to="missionLink"
-              class="inline-flex items-center gap-1.5 rounded-md text-sm font-semibold text-violet-800 hover:bg-violet-50 focus-visible:bg-violet-50 focus-visible:outline-2"
-              :class="{ 'ml-14': recipientProfileLink }"
-            >{{ current.missionTitle }}</RouterLink>
-            <p v-else class="text-sm text-slate-600" :class="{ 'ml-14': recipientProfileLink }">{{ current.missionTitle }}</p>
-            <div class="mt-1" :class="{ 'ml-14': recipientProfileLink }">
-              <MissionCategoryLabel :category-id="current.missionCategoryId" />
-            </div>
+            <h2 v-else class="text-base font-semibold">{{ current.recipientName || "Utilisateur" }}</h2>
           </div>
+          <ConversationMissionHeader
+            :title="current.missionTitle" :category-id="current.missionCategoryId"
+            :image-url="missionCover" :to="missionLink" variant="compact"
+          />
         </header>
-        <div ref="transcript" class="grid min-h-0 content-start gap-3 overflow-y-auto overscroll-contain p-4" @scroll.passive="onTranscriptScroll">
+        <div ref="transcript" class="grid min-h-0 content-start gap-2 overflow-y-auto overscroll-contain bg-violet-50/45 px-3 py-2.5 [scrollbar-color:#ddd6fe_transparent] [scrollbar-width:thin] sm:px-4" @scroll.passive="onTranscriptScroll">
           <Button
-            v-if="hasOlder && history[0] && !historyError"
+            v-if="historyCursor && !historyError"
             :label="loading ? 'Chargement des messages précédents…' : 'Messages précédents'" size="small" text
-            class="justify-self-center" :disabled="loading || !connected"
+            class="justify-self-center rounded-full! bg-white/80! px-3! text-violet-700! hover:bg-violet-100!" :disabled="loading || !connected"
             @click="loadOlderMessages"
           >
             <template #icon><PhCaretUp class="size-4 shrink-0" aria-hidden="true" /></template>
@@ -434,12 +536,12 @@ onBeforeUnmount(() => {
             </Button>
           </div>
           <p v-if="loading && !history.length" role="status" class="text-sm text-slate-600">Chargement des messages…</p>
-          <ol class="grid gap-3" aria-live="polite">
+          <ol class="grid gap-2" aria-live="polite">
             <li
               v-for="(message, index) in history" :key="message.id"
               :data-message-id="message.id"
               :data-incoming-id="message.senderId === current.recipientId ? message.id : undefined"
-              class="grid min-w-0 max-w-[95%] grid-cols-[1.5rem_minmax(0,1fr)] items-end gap-x-2 gap-y-1 text-sm"
+              class="grid min-w-0 max-w-[95%] grid-cols-[1.5rem_minmax(0,1fr)] items-end gap-x-1.5 gap-y-0.5 text-sm"
               :class="message.senderId === userId ? 'justify-self-end' : 'justify-self-start'"
             >
               <PublicStudentAvatar
@@ -449,8 +551,8 @@ onBeforeUnmount(() => {
                 class="col-start-1 row-start-1 size-6 text-[0.6rem]"
               />
               <div
-                class="relative col-start-2 row-start-1 grid min-w-0 cursor-pointer gap-1 rounded-2xl p-3"
-                :class="message.senderId === userId ? 'bg-violet-100' : 'bg-slate-100'"
+                class="relative col-start-2 row-start-1 grid min-w-0 cursor-pointer gap-1.5 rounded-2xl px-3 py-2"
+                :class="message.senderId === userId ? 'bg-violet-100/90' : 'bg-white/90'"
                 @click="clickMessage($event, message.id)"
               >
                 <button
@@ -473,7 +575,7 @@ onBeforeUnmount(() => {
                 <template v-else-if="'type' in message.content && message.content.type === 'location'">
                   <a
                     :href="locationMapUrl(message.content)" rel="noreferrer"
-                    class="flex items-center gap-3 rounded-xl border border-violet-200 bg-white p-3 hover:bg-violet-50 focus-visible:outline-2 focus-visible:outline-violet-500"
+                    class="flex items-center gap-2 rounded-xl p-1 hover:bg-violet-50 focus-visible:outline-2 focus-visible:outline-violet-500"
                   >
                     <PhMapPin class="size-6 shrink-0 text-violet-800" aria-hidden="true" />
                     <span class="grid gap-1">
@@ -484,41 +586,51 @@ onBeforeUnmount(() => {
                   <p v-if="message.content.text" class="whitespace-pre-wrap wrap-anywhere">{{ message.content.text }}</p>
                 </template>
                 <template v-else>
-                  <RouterLink
-                    v-if="missionLink" :to="missionLink"
-                    class="grid gap-1 rounded-xl border border-violet-200 bg-white p-3 hover:border-violet-400 hover:bg-violet-50 focus-visible:outline-2 focus-visible:outline-violet-500"
-                  >
+                  <article v-if="missionLink" class="grid gap-1.5">
                     <p class="inline-flex items-center gap-2 text-sm text-violet-800"><PhBriefcase class="size-4 shrink-0" aria-hidden="true" /> Mission partagée</p>
-                    <h3 class="wrap-anywhere font-bold">{{ current.missionTitle }}</h3>
-                    <MissionCategoryLabel :category-id="current.missionCategoryId" />
+                    <ConversationMissionHeader
+                      :title="current.missionTitle" :category-id="current.missionCategoryId"
+                      :image-url="missionCover" :to="missionLink" variant="embedded"
+                    />
                     <MissionSchedule :location="current.missionLocation" :datetime="current.missionDatetime" />
                     <span class="w-fit rounded-full border border-emerald-200 bg-emerald-100 px-2.5 py-0.5 text-sm font-semibold text-emerald-900">{{ euro.format(Number(current.missionPrice)) }}</span>
-                    <span class="inline-flex items-center gap-2 font-semibold text-violet-800">Voir la mission <PhArrowRight class="size-4 shrink-0" aria-hidden="true" /></span>
-                  </RouterLink>
-                  <article v-else class="grid gap-1 rounded-xl border border-violet-200 bg-white p-3">
-                    <h3 class="wrap-anywhere font-bold">{{ current.missionTitle }}</h3>
-                    <MissionCategoryLabel :category-id="current.missionCategoryId" />
+                    <RouterLink :to="missionLink" class="inline-flex w-fit items-center gap-2 rounded-sm font-semibold text-violet-800 hover:underline focus-visible:outline-2">
+                      Voir la mission <PhArrowRight class="size-4 shrink-0" aria-hidden="true" />
+                    </RouterLink>
+                  </article>
+                  <article v-else class="grid gap-1.5">
+                    <ConversationMissionHeader :title="current.missionTitle" :category-id="current.missionCategoryId" variant="embedded" />
                     <p class="text-slate-600">Cette mission a été retirée.</p>
                   </article>
                   <p v-if="message.content.text" class="whitespace-pre-wrap wrap-anywhere">{{ message.content.text }}</p>
                 </template>
               </div>
-              <div
-                v-if="expandedDates.has(message.id)" class="col-start-2 w-0 text-xs text-slate-600"
-                :class="{ 'justify-self-end': message.senderId === userId }"
+              <div class="col-start-2 flex min-w-0 flex-wrap items-center gap-x-1.5 px-1 text-[10px] leading-4 text-slate-600"
+                :class="message.senderId === userId ? 'justify-end' : 'justify-start'"
               >
-                <div class="flex w-max gap-x-2" :class="{ '-translate-x-full': message.senderId === userId }">
-                  <time :datetime="message.createdAt">{{ date.format(new Date(message.createdAt)) }}</time>
-                  <button
-                    v-if="typeof message.content !== 'string' && 'type' in message.content && message.content.type === 'photo' && message.content.url"
-                    type="button" class="text-violet-800 underline" @click="photoPreview = message.content.url"
-                  >Agrandir la photo</button>
-                </div>
+                <time :datetime="message.createdAt" :title="date.format(new Date(message.createdAt))" class="tabular-nums">
+                  {{ expandedDates.has(message.id) ? date.format(new Date(message.createdAt)) : conversationTime.format(new Date(message.createdAt)) }}
+                </time>
+                <button
+                  v-if="expandedDates.has(message.id) && typeof message.content !== 'string' && 'type' in message.content && message.content.type === 'photo' && message.content.url"
+                  type="button" class="text-violet-800 underline" @click="photoPreview = message.content.url"
+                >Agrandir la photo</button>
+                <span v-if="message.senderId === userId && compareIds(message.id, recipientReadId) > 0" title="Envoyé" class="inline-flex text-violet-500">
+                  <PhCheck class="size-3" aria-hidden="true" />
+                  <span class="sr-only">Envoyé</span>
+                </span>
               </div>
-              <span v-if="message.senderId === userId && message.id === lastSeenMessageId" class="col-start-2 justify-self-end" :title="`Lu par ${current.recipientName || 'ton interlocuteur'}`">
-                <PublicStudentAvatar :name="current.recipientName" :url="current.recipientAvatarUrl" class="size-5 text-[0.55rem]" />
-                <span class="sr-only">Lu par {{ current.recipientName || "ton interlocuteur" }}</span>
-              </span>
+              <Transition
+                enter-active-class="transition duration-150 ease-out motion-reduce:transition-none"
+                enter-from-class="translate-y-0.5 scale-90 opacity-0 motion-reduce:transform-none"
+                leave-active-class="transition-opacity duration-150 ease-out motion-reduce:transition-none"
+                leave-to-class="opacity-0"
+              >
+                <span v-if="message.id === lastSeenMessageId" class="col-start-2 justify-self-end pr-1" :title="`Lu par ${current.recipientName || 'ton interlocuteur'}`">
+                  <PublicStudentAvatar :name="current.recipientName" :url="current.recipientAvatarUrl" class="size-[17px] text-[0.5rem]" />
+                  <span class="sr-only">Lu par {{ current.recipientName || "ton interlocuteur" }}</span>
+                </span>
+              </Transition>
             </li>
           </ol>
         </div>
@@ -526,7 +638,7 @@ onBeforeUnmount(() => {
           :key="current.id" v-model:draft="draft" v-model:photo="photo" v-model:location="sharedLocation"
           :connected="connected" :sending="sending" @send="send" @blur="stopWriting"
         >
-          <p role="status" class="min-h-5 text-sm text-slate-600">
+          <p role="status" class="text-xs text-slate-600" :class="{ 'sr-only': !recipientWriting }">
             {{ recipientWriting ? `${current.recipientName || "Ton interlocuteur"} est en train d’écrire…` : "" }}
           </p>
           <Message v-if="sendError" severity="error">{{ sendError }}</Message>

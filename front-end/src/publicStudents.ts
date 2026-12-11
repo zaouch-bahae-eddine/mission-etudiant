@@ -22,7 +22,9 @@ export type PublicStudent = StudentPreview & {
   verified: boolean;
   skills: { id: number; name: string }[];
   availability: AvailabilitySlot[];
-  reviews?: ReviewResponse[];
+  reviews: ReviewResponse[];
+  reviewsNextCursor: string | null;
+  reviewSummary: { count: number; average: number | null };
 };
 
 export type StudentDirectory = { students: StudentPreview[]; totalRecords: number; pageSize: number };

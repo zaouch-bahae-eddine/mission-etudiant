@@ -12,6 +12,8 @@ import { type Transaction } from 'sequelize';
 import { type UserDto } from './dto/user.dto.js';
 import { FileManagerService } from '../file/file-manager.service.js';
 import { s3ManagerService } from '../s3/s3-manager.service.js';
+import { CacheService } from '../cache/cache.service.js';
+import { studentAvailabilityKey, studentDirectoryKey, studentSkillsKey } from '../student/student-cache-keys.js';
 import { ConversationCacheService } from '../messaging/conversation-cache.service.js';
 
 const avatarBucket = 'AWS_AVATAR_BUCKET';
@@ -29,6 +31,7 @@ export class UsersService {
         private readonly storage: s3ManagerService,
         private readonly files: FileManagerService,
         private readonly conversationCache: ConversationCacheService,
+        private readonly cache: CacheService,
     ) {}
 
     async findAll(paginationfilter: PaginationFilterDto): Promise<User[]> {
@@ -76,9 +79,11 @@ export class UsersService {
         if (affectedRows === 0) {
             return null;
         }
-        if (user.firstName !== undefined || user.lastName !== undefined || user.avatarKey !== undefined) {
-            await this.conversationCache.invalidateForUser(userId);
-        }
+        const identityChanged = user.firstName !== undefined || user.lastName !== undefined || user.avatarKey !== undefined;
+        await Promise.all([
+            identityChanged ? this.conversationCache.invalidateForUser(userId) : undefined,
+            identityChanged || user.city !== undefined ? this.cache.invalidate(studentDirectoryKey) : undefined,
+        ]);
         return this.findOne(userId);
     }
 
@@ -91,7 +96,12 @@ export class UsersService {
                 return user;
             },
         );
-        if (deleted) await this.cleanAvatar(deleted.avatarKey);
+        if (deleted) {
+            await Promise.all([
+                this.cache.invalidate(studentDirectoryKey, studentAvailabilityKey(id), studentSkillsKey(id)),
+                this.cleanAvatar(deleted.avatarKey),
+            ]);
+        }
         return deleted !== null;
     }
 
@@ -142,7 +152,10 @@ export class UsersService {
             await user.update({ avatarKey: key }, { transaction });
             return previousKey;
         });
-        await this.conversationCache.invalidateForUser(id);
+        await Promise.all([
+            this.conversationCache.invalidateForUser(id),
+            this.cache.invalidate(studentDirectoryKey),
+        ]);
         return previousKey;
     }
 

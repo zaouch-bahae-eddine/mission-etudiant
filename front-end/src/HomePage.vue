@@ -188,6 +188,11 @@ const examples = [
   color: var(--purple);
 }
 
+.section-links a,
+.site-footer a {
+  transition: color var(--app-hover-duration) ease-out;
+}
+
 .action {
   gap: 0.5rem;
   display: inline-flex;
@@ -200,8 +205,8 @@ const examples = [
   font-weight: 750;
   text-align: center;
   transition:
-    background-color 0.18s ease,
-    color 0.18s ease;
+    background-color var(--app-hover-duration) ease-out,
+    color var(--app-hover-duration) ease-out;
 }
 
 .account-action,
@@ -397,9 +402,4 @@ const examples = [
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .action {
-    transition: none;
-  }
-}
 </style>

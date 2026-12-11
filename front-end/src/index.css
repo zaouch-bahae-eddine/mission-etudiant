@@ -1,1 +1,28 @@
 ﻿@import "tailwindcss";
+
+:root {
+  --app-hover-duration: 150ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --app-hover-duration: 0ms;
+  }
+}
+
+@layer components {
+  :where(
+    [class*="hover:bg-"],
+    [class*="hover:text-"],
+    [class*="hover:border-"],
+    [class*="hover:ring-"],
+    [class*="hover:outline-"],
+    [class*="hover:decoration-"],
+    [class*="hover:fill-"],
+    [class*="hover:stroke-"]
+  ) {
+    transition-property: background-color, color, border-color, outline-color, text-decoration-color, fill, stroke, box-shadow;
+    transition-duration: var(--app-hover-duration);
+    transition-timing-function: ease-out;
+  }
+}

@@ -41,13 +41,29 @@ export type ChatMessage = {
     | (SharedLocation & { type: "location"; text?: string });
 };
 
-export type ConversationList = { userId: string; conversations: Conversation[] };
+export type ConversationList = { userId: string; conversations: Conversation[]; nextCursor: string | null };
+
+export function compareMessagingIds(a: string, b: string) {
+  return a.length - b.length || a.localeCompare(b);
+}
+
+export function mergeConversations(current: Conversation[], incoming: Conversation[] = []) {
+  const rows = new Map(current.map((conversation) => [conversation.id, conversation]));
+  for (const conversation of incoming) {
+    if (!rows.has(conversation.id)) rows.set(conversation.id, conversation);
+  }
+  return [...rows.values()].sort((a, b) =>
+    compareMessagingIds(b.lastMessage?.id ?? "0", a.lastMessage?.id ?? "0")
+    || compareMessagingIds(b.id, a.id),
+  );
+}
+type ConversationFilters = { conversationId?: string; recipientId?: string; missionIds?: string[]; search?: string; unreadOnly?: boolean };
 
 type Requests = {
-  "conversation:list": [Record<string, never>, ConversationList];
+  "conversation:list": [ConversationFilters & { cursor?: string }, ConversationList];
   "conversation:start": [{ missionId: string; recipientId?: string; content?: string }, { conversation: { id: string } }];
   "message:send": [{ conversationId: string; content?: string; photo?: ArrayBuffer; location?: SharedLocation }, { message: ChatMessage }];
-  "message:history": [{ conversationId: string; beforeId?: string; limit: number }, { messages: ChatMessage[] }];
+  "message:history": [{ conversationId: string; cursor?: string; limit: number }, { messages: ChatMessage[]; nextCursor: string | null }];
   "message:read": [{ conversationId: string; messageId: string }, { ok: true }];
   "message:unread": [Record<string, never>, { count: number; userId: string }];
 };
@@ -123,5 +139,18 @@ export function useMessagingSocket() {
     return result;
   }
 
-  return { socket, connected, connectionError, connect, close, request };
+  async function listMatchingConversations(filters: ConversationFilters, isCurrent: () => boolean) {
+    const conversations = new Map<string, Conversation>();
+    let cursor: string | undefined;
+    let userId = "";
+    do {
+      const page = await request("conversation:list", { ...filters, cursor });
+      userId = page.userId;
+      for (const conversation of page.conversations) conversations.set(conversation.id, conversation);
+      cursor = page.nextCursor ?? undefined;
+    } while (cursor && isCurrent());
+    return { userId, conversations: [...conversations.values()] };
+  }
+
+  return { socket, connected, connectionError, connect, close, request, listMatchingConversations };
 }

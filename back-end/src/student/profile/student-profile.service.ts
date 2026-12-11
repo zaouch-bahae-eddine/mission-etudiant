@@ -1,5 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/sequelize';
+import { CacheService } from '../../cache/cache.service.js';
+import { studentAvailabilityKey, studentDirectoryKey, studentSkillsKey } from '../student-cache-keys.js';
 import { StudentProfile } from './student-profile.model.js';
 import {
     type StudentProfileDto,
@@ -14,6 +16,7 @@ export class StudentProfileService {
         @InjectModel(StudentProfile)
         private readonly studentProfileModel: typeof StudentProfile,
         private readonly conversationCache: ConversationCacheService,
+        private readonly cache: CacheService,
     ) {}
 
     findByUserId(userId: number): Promise<StudentProfile | null> {
@@ -27,9 +30,9 @@ export class StudentProfileService {
     async create(data: StudentProfileDto, transaction?: Transaction): Promise<StudentProfile> {
         const profile = await this.studentProfileModel.create(data, { transaction });
         if (transaction) {
-            transaction.afterCommit(() => this.conversationCache.invalidateForUser(data.userId));
+            transaction.afterCommit(() => this.invalidateProfileVisibility(data.userId));
         } else {
-            await this.conversationCache.invalidateForUser(data.userId);
+            await this.invalidateProfileVisibility(data.userId);
         }
         return profile;
     }
@@ -42,7 +45,7 @@ export class StudentProfileService {
             { ...data, userId },
             { returning: true },
         );
-        await this.conversationCache.invalidateForUser(userId);
+        await this.invalidateProfileVisibility(userId);
         return profile;
     }
 
@@ -54,6 +57,10 @@ export class StudentProfileService {
             where: { userId },
             returning: true,
         });
+        if (res.length && ['university', 'studentField', 'hourly_rate', 'isAvailable']
+            .some((field) => Object.hasOwn(updateData, field))) {
+            await this.cache.invalidate(studentDirectoryKey);
+        }
         return res[0];
     }
 
@@ -61,7 +68,16 @@ export class StudentProfileService {
         const deleted = await this.studentProfileModel.destroy({
             where: { userId },
         });
-        if (deleted) await this.conversationCache.invalidateForUser(userId);
+        if (deleted) {
+            await this.invalidateProfileVisibility(userId, studentAvailabilityKey(userId), studentSkillsKey(userId));
+        }
         return deleted;
+    }
+
+    private async invalidateProfileVisibility(userId: number, ...keys: string[]) {
+        await Promise.all([
+            this.cache.invalidate(studentDirectoryKey, ...keys),
+            this.conversationCache.invalidateForUser(userId),
+        ]);
     }
 }

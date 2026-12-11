@@ -16,11 +16,11 @@ import MissionSchedule from "./components/MissionSchedule.vue";
 import MissionCategoryLabel from "./components/MissionCategoryLabel.vue";
 import RoutePaginator from "./components/RoutePaginator.vue";
 import ReviewsSection from "./components/ReviewsSection.vue";
-import { toReview } from "./reviews";
+import { fetchReviewPage, toReview, type ReviewResponse } from "./reviews";
 import { useMessagingSocket, type Conversation } from "./messaging";
 import { useSessionStore } from "./stores/session";
 import { useAccountStore } from "./stores/account";
-import { applicationStatuses, type ApplicationStatus } from "./missionApplications";
+import { applicationStatuses, type ApplicationPage, type ApplicationStatus } from "./missionApplications";
 import { fetchPublicStudents, formatHourlyRate, type PublicStudent } from "./publicStudents";
 import { Routes } from "./router";
 
@@ -33,10 +33,42 @@ const session = useSessionStore();
 const account = useAccountStore();
 const toast = useToast();
 const profile = ref<PublicStudent | null>();
-const reviews = computed(() => (profile.value?.reviews ?? []).map(toReview));
-const averageRating = computed(() => reviews.value.length
-  ? reviews.value.reduce((sum, { rating }) => sum + rating, 0) / reviews.value.length
-  : null);
+const extraReviews = ref<ReviewResponse[]>([]);
+const reviews = computed(() => [...(profile.value?.reviews ?? []), ...extraReviews.value].map(toReview));
+const averageRating = computed(() => profile.value?.reviewSummary.average ?? null);
+const reviewsCursor = ref<string | null>(null);
+const reviewsLoading = ref(false);
+const reviewsError = ref(false);
+let reviewsRequest: AbortController | undefined;
+
+watch(profile, (current, _, onCleanup) => {
+  extraReviews.value = [];
+  reviewsCursor.value = current?.reviewsNextCursor ?? null;
+  reviewsError.value = false;
+  reviewsLoading.value = false;
+  onCleanup(() => reviewsRequest?.abort());
+}, { flush: "sync" });
+
+async function loadMoreReviews() {
+  const id = profile.value?.id;
+  const cursor = reviewsCursor.value;
+  if (!id || !cursor || reviewsLoading.value) return;
+  const request = new AbortController();
+  reviewsRequest = request;
+  reviewsLoading.value = true;
+  reviewsError.value = false;
+  try {
+    const result = await fetchReviewPage(id, cursor, request.signal);
+    if (request.signal.aborted) return;
+    const existing = new Set(reviews.value.map(({ id }) => id));
+    extraReviews.value.push(...result.reviews.filter(({ id }) => !existing.has(id)));
+    reviewsCursor.value = result.nextCursor;
+  } catch {
+    if (!request.signal.aborted) reviewsError.value = true;
+  } finally {
+    if (!request.signal.aborted) reviewsLoading.value = false;
+  }
+}
 const ratingFormat = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 1 });
 const error = ref("");
 type PublicMission = { id: number; title: string; description: string; location: string; datetime: string; price: string; categoryId?: number | null };
@@ -70,10 +102,13 @@ const conversationLink = computed(() => sentConversation.value?.recipientId === 
   ? sentConversation.value?.id : latestConversation.value);
 
 async function loadConversations() {
-  if (!messaging.connected.value) return;
+  const recipientId = profile.value?.id;
   const version = ++conversationVersion;
+  if (!messaging.connected.value || !recipientId) return;
   try {
-    const result = await messaging.request("conversation:list", {});
+    const result = await messaging.listMatchingConversations(
+      { recipientId: String(recipientId) }, () => version === conversationVersion,
+    );
     if (version !== conversationVersion) return;
     messagingUserId.value = result.userId;
     conversations.value = result.conversations;
@@ -98,17 +133,21 @@ function conversationForMission(missionId: number) {
 const applied = ref(new Map<number, ApplicationStatus | "existing">());
 const applying = ref(new Set<number>());
 const applicationErrors = ref(new Map<number, string>());
-watch(() => session.session, async (currentSession, _, onCleanup) => {
+watch(() => session.session, () => {
   applied.value.clear();
   applying.value.clear();
   applicationErrors.value.clear();
-  if (!currentSession) return;
+}, { flush: "sync" });
+const visibleMissionIds = computed(() => visibleMissions.value.map(({ id }) => id).join(","));
+watch([() => session.session, visibleMissionIds], async ([currentSession, missionIds], _, onCleanup) => {
+  if (!currentSession || !missionIds) return;
   const request = new AbortController();
   onCleanup(() => request.abort());
   try {
-    const response = await session.fetchAuthenticated("api/mission-applications/me", { signal: request.signal });
+    const params = new URLSearchParams({ missionIds });
+    const response = await session.fetchAuthenticated(`api/mission-applications/me?${params}`, { signal: request.signal });
     if (!response?.ok) return;
-    const items: { missionId: string; status: ApplicationStatus }[] = await response.json();
+    const { applications: items }: ApplicationPage<{ missionId: string; status: ApplicationStatus }> = await response.json();
     if (request.signal.aborted) return;
     for (const { missionId, status } of items) {
       if (!applied.value.has(Number(missionId))) applied.value.set(Number(missionId), status);
@@ -161,6 +200,10 @@ watch(() => session.session, (account) => {
 }, { immediate: true });
 watch(messaging.connected, (online) => {
   if (online) void loadConversations();
+});
+watch(() => profile.value?.id, () => {
+  conversations.value = [];
+  void loadConversations();
 });
 messaging.socket.on("message:new", () => void loadConversations());
 
@@ -259,7 +302,7 @@ const mobilityDetails = computed(() => {
                     </span>
                   </span>
                   <span class="font-semibold">{{ ratingFormat.format(averageRating) }} sur 5</span>
-                  <span>({{ reviews.length }} avis)</span>
+                  <span>({{ profile.reviewSummary.count }} avis)</span>
                 </div>
               </div>
             </div>
@@ -287,7 +330,7 @@ const mobilityDetails = computed(() => {
             ><PhChatsCircle class="size-4 shrink-0" aria-hidden="true" /> Conversation</RouterLink>
             <MissionContact
               v-if="session.session && !ownProfile" :key="profile.id"
-              share :recipient-id="profile.id" :recipient-name="profile.name" @started="missionSent"
+              share :recipient-id="profile.id" :recipient-name="profile.name" :recipient-avatar-url="profile.avatarUrl" @started="missionSent"
             />
           </div>
         </header>
@@ -315,6 +358,7 @@ const mobilityDetails = computed(() => {
                   <template v-if="session.session && !ownProfile">
                     <MissionContact
                       :mission="mission" :recipient-id="profile.id" :recipient-name="profile.name"
+                      :recipient-avatar-url="profile.avatarUrl"
                       :conversation-id="conversationForMission(mission.id)" @started="missionSent($event, mission.id)"
                     />
                     <Badge
@@ -369,7 +413,13 @@ const mobilityDetails = computed(() => {
               </ul>
             </section>
             <AvailabilitySummary :slots="profile.availability" />
-            <ReviewsSection :reviews="reviews" />
+            <ReviewsSection :reviews="reviews">
+              <Message v-if="reviewsError" severity="error">Impossible de charger les avis suivants.</Message>
+              <Button
+                v-if="reviewsCursor" label="Charger plus d’avis" size="small" outlined class="justify-self-start"
+                :loading="reviewsLoading" @click="loadMoreReviews"
+              />
+            </ReviewsSection>
           </div>
 
           <div v-if="studyDetails.length || mobilityDetails.length" class="grid min-w-0 gap-5">

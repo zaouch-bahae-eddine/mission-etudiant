@@ -1,8 +1,33 @@
 <script lang="ts">
+import type { ApplicationStatus } from "./missionApplications";
+import type { MissionImage } from "./missionImages";
+
+type Mission = {
+  id: number;
+  title: string;
+  description: string;
+  location: string;
+  datetime: string;
+  price: string;
+  authorName: string | null;
+  authorId: number;
+  authorAvatarUrl: string | null;
+  authorHasPublicProfile: boolean;
+  status?: "OPEN" | "ASSIGNED" | "IN_PROGRESS" | "COMPLETED" | "CANCELLED";
+  ownMission?: boolean;
+  applicationStatus?: ApplicationStatus | null;
+  images?: MissionImage[];
+  categoryId?: number | null;
+};
+type MissionPage = { missions: Mission[]; totalRecords: number; pageSize: number; nextCursor?: string | null };
+
 const feedScrollBySession = new WeakMap<object, {
   query: string;
+  filters: Record<string, string | undefined>;
+  list: MissionPage;
+  heights: Map<number, number>;
   top: number;
-  anchor?: { id: string; offset: number };
+  anchor?: { id: number; offset: number };
 }>();
 </script>
 
@@ -32,37 +57,20 @@ import MissionCreationForm from "./components/MissionCreationForm.vue";
 import MissionGallery from "./components/MissionGallery.vue";
 import MissionFeedFiltersForm from "./components/MissionFeedFilters.vue";
 import MissionCategoryLabel from "./components/MissionCategoryLabel.vue";
-import MissionCardImage from "./components/MissionCardImage.vue";
+import MissionCardContent from "./components/MissionCardContent.vue";
+import MissionCardSkeleton from "./components/MissionCardSkeleton.vue";
 import MissionSchedule from "./components/MissionSchedule.vue";
 import RoutePaginator from "./components/RoutePaginator.vue";
 import ReviewForm from "./components/ReviewForm.vue";
-import { applicationStatuses as statuses, type ApplicationStatus } from "./missionApplications";
+import { applicationStatuses as statuses, type ApplicationPage } from "./missionApplications";
 import { useMessagingSocket } from "./messaging";
-import type { MissionImage } from "./missionImages";
 import { missionFeedFilterQuery, readMissionFeedFilters, type MissionFeedFilters } from "./missionFeedFilters";
 import { fetchEligibleReviews, type ReviewTarget } from "./reviews";
 import { Routes } from "./router";
 import { useSessionStore } from "./stores/session";
+import { useVirtualMissionList } from "./useVirtualMissionList";
 
-type Mission = {
-  id: number;
-  title: string;
-  description: string;
-  location: string;
-  datetime: string;
-  price: string;
-  authorName: string | null;
-  authorId: number;
-  authorAvatarUrl: string | null;
-  authorHasPublicProfile: boolean;
-  status?: "OPEN" | "ASSIGNED" | "IN_PROGRESS" | "COMPLETED" | "CANCELLED";
-  ownMission?: boolean;
-  applicationStatus?: ApplicationStatus | null;
-  images?: MissionImage[];
-  categoryId?: number | null;
-};
 type Application = { id: string; missionId: string; missionTitle: string | null; missionCategoryId?: number | null; mission: Mission | null; createdAt: string; status: ApplicationStatus };
-type MissionPage = { missions: Mission[]; totalRecords: number; pageSize: number };
 type Workspace = "feed" | "detail" | "myMissions" | "applications";
 
 const props = defineProps<{ workspace: Workspace }>();
@@ -120,22 +128,48 @@ const sourceConversation = computed(() => {
   return typeof value === "string" && /^[1-9]\d{0,18}$/.test(value) ? value : undefined;
 });
 let contactVersion = 0;
+const loadedContactMissions = reactive(new Set<string>());
+const contactsToRefresh = new Set<string>();
 
 function contactKey(missionId: string | number, authorId: string | number | null) {
   return `${missionId}:${authorId}`;
 }
 
-async function loadContacts() {
+async function loadContacts(refresh = false) {
   if (!canContact.value || !messaging.connected.value) return;
   const version = ++contactVersion;
   contactError.value = "";
+  const missionIds = [...new Set((props.workspace === "applications"
+    ? visibleApplications.value.flatMap(({ mission }) => mission ? [mission.id] : [])
+    : missionPage.value?.missions.map(({ id }) => id) ?? []).map(String))].sort();
+  if (!missionIds.length) {
+    loadedContactMissions.clear();
+    contactsToRefresh.clear();
+    conversationIds.value = undefined;
+    return;
+  }
+  if (refresh) {
+    for (const id of missionIds) contactsToRefresh.add(id);
+  }
+  const pending = missionIds.filter((id) => contactsToRefresh.has(id) || !loadedContactMissions.has(id));
+  const ids = new Map(conversationIds.value);
   try {
-    const { conversations } = await messaging.request("conversation:list", {});
-    if (version !== contactVersion) return;
-    const ids = new Map<string, string>();
-    for (const conversation of conversations) {
-      const key = contactKey(conversation.missionId, conversation.recipientId);
-      if (!ids.has(key)) ids.set(key, conversation.id);
+    for (let index = 0; index < pending.length; index += 12) {
+      const batch = pending.slice(index, index + 12);
+      const { conversations } = await messaging.listMatchingConversations(
+        { missionIds: batch }, () => version === contactVersion,
+      );
+      if (version !== contactVersion) return;
+      const batchIds = new Map<string, string>();
+      for (const conversation of conversations) {
+        const key = contactKey(conversation.missionId, conversation.recipientId);
+        if (!batchIds.has(key)) batchIds.set(key, conversation.id);
+      }
+      for (const [key, id] of batchIds) ids.set(key, id);
+    }
+    for (const id of pending) {
+      loadedContactMissions.add(id);
+      contactsToRefresh.delete(id);
     }
     conversationIds.value = ids;
   } catch {
@@ -147,7 +181,7 @@ function conversationStarted(mission: Mission | null, id: string) {
   if (!mission) return;
   contactVersion++;
   conversationIds.value?.set(contactKey(mission.id, mission.authorId), id);
-  void loadContacts();
+  void loadContacts(true);
 }
 
 watch(canContact, (enabled) => {
@@ -155,27 +189,30 @@ watch(canContact, (enabled) => {
     messaging.connect();
   } else {
     contactVersion++;
+    loadedContactMissions.clear();
+    contactsToRefresh.clear();
     conversationIds.value = undefined;
     contactError.value = "";
     messaging.close();
   }
 }, { immediate: true });
 watch(messaging.connected, (online) => {
-  if (online) void loadContacts();
+  if (online) void loadContacts(true);
 });
-messaging.socket.on("conversation:new", () => void loadContacts());
+messaging.socket.on("conversation:new", () => void loadContacts(true));
 
 const requestedPage = computed(() => {
   const value = Number(route.query.page);
   return Number.isInteger(value) && value >= 1 && value <= 1_000_000 ? value : 1;
 });
-const page = computed(() => props.workspace === "feed" || props.workspace === "myMissions" ? requestedPage.value : 1);
+const page = computed(() => props.workspace === "myMissions" ? requestedPage.value : 1);
 const feedFilters = computed(() => readMissionFeedFilters(route.query));
-const feedNavigationQuery = computed(() => ({
-  ...missionFeedFilterQuery(feedFilters.value),
-  page: requestedPage.value > 1 ? requestedPage.value : undefined,
-}));
+const feedNavigationQuery = computed(() => missionFeedFilterQuery(feedFilters.value));
 const fromFeed = computed(() => route.query.fromFeed === "1");
+const feedReturnQuery = computed(() => {
+  const session = sessionStore.session;
+  return fromFeed.value ? feedNavigationQuery.value : (session && feedScrollBySession.get(session)?.filters) || {};
+});
 const showBackToTop = ref(false);
 const missionList = ref<HTMLUListElement>();
 
@@ -196,58 +233,134 @@ function scrollToTop() {
 }
 const feedSearch = computed(() => {
   if (props.workspace !== "feed") return "";
-  const params = new URLSearchParams({ page: String(page.value) });
-  for (const [key, value] of Object.entries(missionFeedFilterQuery(feedFilters.value))) {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(feedNavigationQuery.value)) {
     if (value) params.set(key, value);
   }
   return params.toString();
 });
 
-onBeforeRouteLeave((to) => {
+onBeforeRouteLeave(() => {
   const session = sessionStore.session;
-  if (session && props.workspace === "feed" && to.name === Routes.MISSION_DETAILS.name
-    && to.query.fromFeed === "1") {
-    const visibleCard = Array.from(missionList.value?.children ?? []).find((card) =>
+  if (session && missionPage.value && props.workspace === "feed") {
+    const visibleCard = Array.from(missionList.value?.querySelectorAll<HTMLElement>("[data-mission-id]") ?? []).find((card) =>
       card.getBoundingClientRect().bottom > 0);
     feedScrollBySession.set(session, {
       query: feedSearch.value,
+      filters: feedNavigationQuery.value,
+      list: missionPage.value,
+      heights: new Map(virtualFeed.heights.value),
       top: window.scrollY,
-      anchor: visibleCard?.id && visibleCard.getBoundingClientRect().top < window.innerHeight
-        ? { id: visibleCard.id, offset: visibleCard.getBoundingClientRect().top }
+      anchor: visibleCard?.dataset.missionId && visibleCard.getBoundingClientRect().top < window.innerHeight
+        ? { id: Number(visibleCard.dataset.missionId), offset: visibleCard.getBoundingClientRect().top }
         : undefined,
     });
   }
 });
 
 function applyFeedFilters(filters: MissionFeedFilters) {
-  void router.push({ query: { ...route.query, ...missionFeedFilterQuery(filters), page: undefined } });
+  void router.push({ query: { ...route.query, ...missionFeedFilterQuery(filters), page: undefined, cursor: undefined } });
 }
 const missionPage = ref<MissionPage>();
+const feedMissions = computed(() => props.workspace === "feed" ? missionPage.value?.missions ?? [] : []);
+const virtualFeed = useVirtualMissionList(feedMissions, missionList);
+const displayedMissions = computed(() => props.workspace === "feed" ? virtualFeed.visible.value : missionPage.value?.missions ?? []);
+const feedSentinel = ref<HTMLElement>();
+const loadingMoreMissions = ref(false);
+const moreMissionsError = ref(false);
+let moreMissionsRequest: AbortController | undefined;
+
+async function loadMoreMissions() {
+  const currentPage = missionPage.value;
+  const cursor = currentPage?.nextCursor;
+  const session = sessionStore.session;
+  if (props.workspace !== "feed" || !currentPage || !cursor || loadingMoreMissions.value) return;
+  const request = new AbortController();
+  moreMissionsRequest = request;
+  loadingMoreMissions.value = true;
+  moreMissionsError.value = false;
+  const params = new URLSearchParams(feedSearch.value);
+  params.set("cursor", cursor);
+
+  try {
+    const response = await sessionStore.fetchAuthenticated(`api/mission/feed?${params}`, { signal: request.signal });
+    if (!response?.ok) throw new Error();
+    const result: Pick<MissionPage, "missions" | "nextCursor"> = await response.json();
+    if (request.signal.aborted || sessionStore.session !== session || missionPage.value !== currentPage) return;
+    const existing = new Set(currentPage.missions.map(({ id }) => id));
+    missionPage.value = {
+      ...currentPage,
+      missions: [...currentPage.missions, ...result.missions.filter(({ id }) => !existing.has(id))],
+      nextCursor: result.nextCursor === cursor ? null : result.nextCursor,
+    };
+  } catch {
+    if (!request.signal.aborted) moreMissionsError.value = true;
+  } finally {
+    if (moreMissionsRequest === request) {
+      moreMissionsRequest = undefined;
+      loadingMoreMissions.value = false;
+    }
+  }
+}
+
+watch([feedSentinel, loadingMoreMissions, moreMissionsError], ([sentinel, loading, failed], _, onCleanup) => {
+  if (!sentinel || loading || failed || typeof IntersectionObserver === "undefined") return;
+  const observer = new IntersectionObserver((entries) => {
+    if (entries.some(({ isIntersecting }) => isIntersecting)) void loadMoreMissions();
+  }, { rootMargin: "0px 0px 400px" });
+  observer.observe(sentinel);
+  onCleanup(() => observer.disconnect());
+}, { flush: "post" });
 const applications = ref<Application[]>();
+const applicationCursor = ref<string | null>(null);
+const applicationsError = ref("");
+const loadingMoreApplications = ref(false);
+let applicationsRequest: AbortController | undefined;
 const applicationTitle = ref("");
+const applicationTitleQuery = ref("");
 const applicationStatus = ref<ApplicationStatus | "">("");
 const applicationTabs = ["", ...Object.keys(statuses) as ApplicationStatus[]] as const;
-function searchableTitle(value: string) {
-  return value.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase("fr");
+const visibleApplications = computed(() => applications.value ?? []);
+const applicationQuery = computed(() => {
+  if (props.workspace !== "applications") return "";
+  const params = new URLSearchParams();
+  if (applicationTitleQuery.value) params.set("q", applicationTitleQuery.value);
+  if (applicationStatus.value) params.set("status", applicationStatus.value);
+  return params.toString();
+});
+watch([() => missionPage.value?.missions, visibleApplications], () => void loadContacts());
+watch(applicationTitle, (title, _, onCleanup) => {
+  const timer = setTimeout(() => { applicationTitleQuery.value = title.trim(); }, 250);
+  onCleanup(() => clearTimeout(timer));
+});
+
+function applicationListPath(query: string, cursor?: string) {
+  const params = new URLSearchParams(query);
+  if (cursor) params.set("cursor", cursor);
+  return params.size ? `api/mission-applications/me?${params}` : "api/mission-applications/me";
 }
-const filteredApplications = computed(() => {
-  const title = searchableTitle(applicationTitle.value.trim());
-  return applications.value?.filter((application) =>
-    (!applicationStatus.value || application.status === applicationStatus.value)
-    && searchableTitle(application.missionTitle ?? "").includes(title),
-  ) ?? [];
-});
-const applicationsPageSize = 12;
-const visibleApplications = computed(() => {
-  const lastPage = Math.max(1, Math.ceil(filteredApplications.value.length / applicationsPageSize));
-  const offset = (Math.min(requestedPage.value, lastPage) - 1) * applicationsPageSize;
-  return filteredApplications.value.slice(offset, offset + applicationsPageSize);
-});
-watch([applicationTitle, applicationStatus], () => {
-  if (props.workspace === "applications" && route.query.page !== undefined) {
-    void router.replace({ query: { ...route.query, page: undefined } });
+
+async function loadMoreApplications() {
+  const request = applicationsRequest;
+  const cursor = applicationCursor.value;
+  if (!request || request.signal.aborted || !cursor || loadingMoreApplications.value) return;
+  const query = applicationQuery.value;
+  loadingMoreApplications.value = true;
+  applicationsError.value = "";
+  try {
+    const response = await sessionStore.fetchAuthenticated(applicationListPath(query, cursor), { signal: request.signal });
+    if (!response?.ok) throw new Error();
+    const result: ApplicationPage<Application> = await response.json();
+    if (request.signal.aborted) return;
+    const existing = new Set(visibleApplications.value.map(({ id }) => id));
+    applications.value = [...visibleApplications.value, ...result.applications.filter(({ id }) => !existing.has(id))];
+    applicationCursor.value = result.nextCursor === cursor ? null : result.nextCursor;
+  } catch {
+    if (!request.signal.aborted) applicationsError.value = "Impossible de charger les candidatures suivantes.";
+  } finally {
+    if (!request.signal.aborted) loadingMoreApplications.value = false;
   }
-});
+}
 const error = ref("");
 const deleteTarget = ref<Mission>();
 const deleteOpen = ref(false);
@@ -262,19 +375,56 @@ const applicationErrors = reactive(new Map<number, string>());
 const dateFormat = new Intl.DateTimeFormat("fr-FR", { dateStyle: "medium", timeZone: "Europe/Paris" });
 const euro = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR", minimumFractionDigits: 0 });
 
-watch([() => props.workspace, page, listVersion, focusedMission, feedSearch], async ([workspace, currentPage, , missionId, feedQuery], _, onCleanup) => {
+watch([() => props.workspace, page, listVersion, focusedMission, feedSearch, applicationQuery, () => sessionStore.session], async ([workspace, currentPage, , missionId, feedQuery, applicationsQuery, session], _, onCleanup) => {
   missionPage.value = undefined;
+  virtualFeed.heights.value = new Map();
   applications.value = undefined;
+  applicationCursor.value = null;
+  applicationsError.value = "";
+  loadingMoreApplications.value = false;
   error.value = "";
+  loadedContactMissions.clear();
+  contactsToRefresh.clear();
+  conversationIds.value = undefined;
+  contactVersion++;
+  loadingMoreMissions.value = false;
+  moreMissionsError.value = false;
   if ((workspace === "detail" || missionId !== undefined) && (!missionId || !/^[1-9]\d{0,9}$/.test(missionId))) {
     error.value = "Cette mission n’est plus disponible.";
     return;
   }
   const request = new AbortController();
-  const session = sessionStore.session;
-  onCleanup(() => request.abort());
+  applicationsRequest = workspace === "applications" ? request : undefined;
+  onCleanup(() => {
+    request.abort();
+    moreMissionsRequest?.abort();
+    moreMissionsRequest = undefined;
+  });
+  if (workspace === "feed" && session) {
+    const savedScroll = feedScrollBySession.get(session);
+    if (savedScroll?.query === feedQuery) {
+      feedScrollBySession.delete(session);
+      virtualFeed.heights.value = savedScroll.heights;
+      missionPage.value = savedScroll.list;
+      await nextTick();
+      if (request.signal.aborted) return;
+      if (!savedScroll.anchor || !virtualFeed.scrollToMission(savedScroll.anchor.id, savedScroll.anchor.offset)) {
+        window.scrollTo({ top: savedScroll.top, behavior: "instant" });
+        virtualFeed.updateViewport();
+      } else {
+        await nextTick();
+        if (request.signal.aborted) return;
+        const card = document.getElementById(`mission-card-${savedScroll.anchor.id}`);
+        if (card) {
+          window.scrollBy({ top: card.getBoundingClientRect().top - savedScroll.anchor.offset, behavior: "instant" });
+          virtualFeed.updateViewport();
+        }
+      }
+      return;
+    }
+  }
   const apiPath = missionId ? `api/mission/${missionId}`
-    : workspace === "applications" ? "api/mission-applications/me"
+    : workspace === "applications" ? applicationListPath(applicationsQuery)
       : workspace === "feed" ? `api/mission/feed?${feedQuery}` : `api/mission/me?page=${currentPage}`;
 
   try {
@@ -305,23 +455,20 @@ watch([() => props.workspace, page, listVersion, focusedMission, feedSearch], as
         return;
       }
       missionPage.value = { missions: [mission], totalRecords: 1, pageSize: 1 };
-    } else if (workspace === "applications") applications.value = data;
+    } else if (workspace === "applications") {
+      const result: ApplicationPage<Application> = data;
+      applications.value = result.applications;
+      applicationCursor.value = result.nextCursor;
+    }
     else {
       missionPage.value = data;
-      const savedScroll = workspace === "feed" && session ? feedScrollBySession.get(session) : undefined;
-      if (savedScroll?.query === feedQuery && session) {
-        await nextTick();
-        if (request.signal.aborted || sessionStore.session !== session) return;
-        const anchor = savedScroll.anchor && document.getElementById(savedScroll.anchor.id);
-        const top = anchor && savedScroll.anchor
-          ? window.scrollY + anchor.getBoundingClientRect().top - savedScroll.anchor.offset
-          : savedScroll.top;
-        window.scrollTo({ top, behavior: "instant" });
-        feedScrollBySession.delete(session);
-      }
+      if (workspace === "feed") window.scrollTo({ top: 0 });
     }
   } catch {
-    if (!request.signal.aborted) error.value = "Impossible de charger cette page.";
+    if (!request.signal.aborted) {
+      if (workspace === "applications") applicationsError.value = "Impossible de charger les candidatures.";
+      else error.value = "Impossible de charger cette page.";
+    }
   }
 }, { immediate: true });
 
@@ -420,6 +567,9 @@ async function apply(mission: Mission) {
     const { status }: { status: ApplicationStatus } = await response.json();
     const currentMission = missionPage.value?.missions.find((item) => item.id === id);
     if (currentMission) currentMission.applicationStatus = status;
+    const session = sessionStore.session;
+    const savedMission = session && feedScrollBySession.get(session)?.list.missions.find((item) => item.id === id);
+    if (savedMission) savedMission.applicationStatus = status;
     if (props.workspace === "applications") listVersion.value += 1;
     toast.add({ severity: "success", summary: "Candidature envoyée.", life: 3500 });
   } catch {
@@ -465,8 +615,7 @@ async function apply(mission: Mission) {
           Toutes mes missions
         </RouterLink>
         <RouterLink
-          v-if="workspace === 'detail' || fromFeed"
-          :to="{ name: Routes.MISSIONS.name, query: fromFeed ? feedNavigationQuery : {} }" class="hover:underline"
+          :to="{ name: Routes.MISSIONS.name, query: feedReturnQuery }" class="hover:underline"
         >Fil des missions</RouterLink>
       </nav>
       <div v-if="canContact && (contactError || messaging.connectionError.value)" class="grid justify-items-start gap-2">
@@ -480,42 +629,28 @@ async function apply(mission: Mission) {
       </div>
       <Message v-if="error" severity="error">{{ error }}</Message>
       <template v-else-if="missionPage">
-        <ul v-if="missionPage.missions.length" ref="missionList" class="grid gap-3">
-          <li v-for="mission in missionPage.missions" :id="`mission-card-${mission.id}`" :key="mission.id"
+        <ul
+          v-if="missionPage.missions.length" ref="missionList" class="grid gap-[12px]"
+          :style="workspace === 'feed' ? virtualFeed.padding.value : undefined"
+        >
+          <li v-for="(mission, index) in displayedMissions" :id="`mission-card-${mission.id}`" :key="mission.id"
+            :data-mission-id="workspace === 'feed' ? mission.id : undefined"
+            :aria-posinset="workspace === 'feed' ? virtualFeed.range.value.start + index + 1 : undefined"
+            :aria-setsize="workspace === 'feed' ? (missionPage.nextCursor ? -1 : missionPage.missions.length) : undefined"
             class="grid gap-3 rounded-2xl border border-slate-200 bg-white p-5">
             <slot name="mission-content" :mission="mission">
-              <div v-if="workspace === 'feed'" class="grid grid-cols-[minmax(4rem,28%)_minmax(0,1fr)] gap-3 sm:grid-cols-[minmax(0,12rem)_minmax(0,1fr)] sm:gap-5">
-                <MissionCardImage
-                  :category-id="mission.categoryId"
-                  :image-url="mission.images?.find(({ position }) => position === 0)?.url"
-                />
-                <div class="flex min-w-0 flex-col gap-3">
-                  <header class="grid gap-1">
-                    <h2 class="wrap-anywhere text-lg font-bold">
-                      <RouterLink
-                        :to="{ name: Routes.MISSION_DETAILS.name, params: { id: mission.id }, query: { ...feedNavigationQuery, fromFeed: '1' } }"
-                        class="text-violet-900 hover:underline"
-                      >
-                        {{ mission.title }}
-                      </RouterLink>
-                    </h2>
-                    <MissionSchedule :location="mission.location" :datetime="mission.datetime" />
-                  </header>
-                  <p class="line-clamp-2 wrap-anywhere text-sm text-slate-700">{{ mission.description }}</p>
-                  <div class="mt-auto flex items-end justify-between gap-2">
-                    <MissionCategoryLabel :category-id="mission.categoryId" />
-                    <span class="shrink-0 rounded-full border border-emerald-200 bg-emerald-100 px-2.5 py-0.5 text-sm font-semibold text-emerald-900">{{ euro.format(Number(mission.price)) }}</span>
-                  </div>
-                </div>
-              </div>
+              <MissionCardContent
+                v-if="workspace === 'feed'" :mission="mission"
+                :to="{ name: Routes.MISSION_DETAILS.name, params: { id: mission.id }, query: { ...feedNavigationQuery, fromFeed: '1' } }"
+              />
               <template v-else>
                 <div class="flex flex-wrap items-baseline justify-between gap-2">
                   <h2 class="break-words text-lg font-bold">{{ mission.title }}</h2>
                   <span class="inline-flex rounded-full border border-emerald-200 bg-emerald-100 px-2.5 py-0.5 text-sm font-semibold text-emerald-900">{{ euro.format(Number(mission.price)) }}</span>
                 </div>
-                <MissionCategoryLabel :category-id="mission.categoryId" />
                 <MissionSchedule :location="mission.location" :datetime="mission.datetime" />
-                <MissionGallery v-if="focusedMission && workspace === 'myMissions'" :images="mission.images ?? []" />
+                <MissionGallery v-if="workspace === 'myMissions' && mission.images?.length" :images="mission.images" />
+                <MissionCategoryLabel :category-id="mission.categoryId" />
                 <p class="whitespace-pre-wrap break-words text-sm text-slate-700">{{ mission.description }}</p>
               </template>
             </slot>
@@ -547,8 +682,9 @@ async function apply(mission: Mission) {
               />
               <div class="ml-auto flex flex-wrap items-center justify-end gap-2">
                 <MissionContact
-                  v-if="!mission.ownMission && conversationIds"
+                  v-if="!mission.ownMission && conversationIds && loadedContactMissions.has(String(mission.id))"
                   :mission="mission" :recipient-id="mission.authorId" :recipient-name="mission.authorName"
+                  :recipient-avatar-url="mission.authorAvatarUrl"
                   :conversation-id="conversationIds.get(contactKey(mission.id, mission.authorId))"
                   @started="conversationStarted(mission, $event)"
                 />
@@ -570,17 +706,28 @@ async function apply(mission: Mission) {
           </li>
         </ul>
         <p v-else class="rounded-2xl border border-slate-200 bg-white p-5 text-slate-700">{{ sections[workspace].empty }}</p>
-        <RoutePaginator v-if="!focusedMission" :page="page" :page-size="missionPage.pageSize" :total-records="missionPage.totalRecords" />
+        <div v-if="workspace === 'feed' && missionPage.nextCursor" ref="feedSentinel" class="grid justify-items-center gap-2">
+          <Message v-if="moreMissionsError" severity="error">Impossible de charger les missions suivantes.</Message>
+          <div v-if="loadingMoreMissions" class="grid w-full gap-3" role="status">
+            <span class="sr-only">Chargement des missions suivantes…</span>
+            <MissionCardSkeleton v-for="placeholder in 2" :key="placeholder" variant="feed" />
+          </div>
+          <Button
+            v-else type="button" size="small" outlined
+            :label="moreMissionsError ? 'Réessayer' : 'Charger plus de missions'" @click="loadMoreMissions"
+          />
+        </div>
+        <RoutePaginator v-else-if="workspace === 'myMissions' && !focusedMission" :page="page" :page-size="missionPage.pageSize" :total-records="missionPage.totalRecords" />
       </template>
-      <template v-else-if="applications">
-        <label v-if="applications.length" class="grid gap-1 text-sm font-semibold">
+      <template v-else-if="workspace === 'applications'">
+        <label class="grid gap-1 text-sm font-semibold">
           Rechercher par titre
           <span class="relative min-w-0">
             <PhMagnifyingGlass class="pointer-events-none absolute top-1/2 left-3 z-10 size-4 -translate-y-1/2 text-slate-500" aria-hidden="true" />
-            <InputText v-model="applicationTitle" type="search" placeholder="Titre de la mission" class="w-full pl-9!" />
+            <InputText v-model="applicationTitle" type="search" maxlength="120" placeholder="Titre de la mission" class="w-full pl-9!" />
           </span>
         </label>
-        <Tabs v-if="applications.length" v-model:value="applicationStatus" scrollable lazy class="min-w-0">
+        <Tabs v-model:value="applicationStatus" scrollable lazy class="min-w-0">
           <TabList
             aria-label="Statut des candidatures"
             :pt="{ root: { class: 'overflow-hidden rounded-xl border border-violet-200 bg-white' }, content: { class: 'border-0! bg-transparent!' }, activeBar: { class: 'hidden!' } }"
@@ -595,7 +742,7 @@ async function apply(mission: Mission) {
           </TabList>
           <TabPanels :pt="{ root: { class: 'bg-transparent! px-0! pt-3!' } }">
             <TabPanel v-for="status in applicationTabs" :key="status" :value="status">
-              <ul v-if="filteredApplications.length" class="grid gap-3">
+              <ul v-if="visibleApplications.length" class="grid gap-3" :aria-busy="loadingMoreApplications">
                 <li v-for="application in visibleApplications" :key="application.id" class="grid gap-3 rounded-2xl border border-slate-200 bg-white p-5">
                   <div class="flex flex-wrap items-start justify-between gap-3">
                     <div>
@@ -625,6 +772,7 @@ async function apply(mission: Mission) {
                       <MissionContact
                         v-if="conversationIds" :mission="application.mission"
                         :recipient-id="application.mission.authorId" :recipient-name="application.mission.authorName"
+                        :recipient-avatar-url="application.mission.authorAvatarUrl"
                         :conversation-id="conversationIds.get(contactKey(application.mission.id, application.mission.authorId))"
                         @started="conversationStarted(application.mission, $event)"
                       />
@@ -639,19 +787,35 @@ async function apply(mission: Mission) {
                   <p v-else class="text-sm text-slate-600">Cette mission n’est plus disponible.</p>
                 </li>
               </ul>
-              <p v-else role="status" class="rounded-2xl border border-slate-200 bg-white p-5 text-slate-700">
-                Aucune candidature ne correspond aux filtres.
+              <div v-else-if="!applications && !applicationsError" role="status" class="grid gap-3">
+                <span class="sr-only">Chargement des candidatures…</span>
+                <MissionCardSkeleton v-for="placeholder in 2" :key="placeholder" variant="applications" />
+              </div>
+              <p v-else-if="applications && !applicationCursor" role="status" class="rounded-2xl border border-slate-200 bg-white p-5 text-slate-700">
+                {{ applicationQuery ? "Aucune candidature ne correspond aux filtres." : sections.applications.empty }}
               </p>
-              <RoutePaginator
-                :page="requestedPage" :page-size="applicationsPageSize" :total-records="filteredApplications.length"
-                class="mt-3"
-              />
+              <span v-if="applications" role="status" class="sr-only">
+                {{ loadingMoreApplications ? "Chargement des candidatures suivantes…" : `${visibleApplications.length} candidature(s) affichée(s).` }}
+              </span>
+              <div v-if="applicationCursor || applicationsError" class="mt-3 grid justify-items-start gap-2">
+                <Message v-if="applicationsError" severity="error">{{ applicationsError }}</Message>
+                <Button
+                  type="button" size="small" outlined :loading="loadingMoreApplications"
+                  :label="applicationsError ? 'Réessayer' : 'Charger plus de candidatures'"
+                  @click="applicationCursor ? loadMoreApplications() : listVersion++"
+                />
+              </div>
             </TabPanel>
           </TabPanels>
         </Tabs>
-        <p v-else class="rounded-2xl border border-slate-200 bg-white p-5 text-slate-700">{{ sections[workspace].empty }}</p>
       </template>
-      <p v-else role="status">Chargement…</p>
+      <div v-else role="status" class="grid gap-3">
+        <span class="sr-only">Chargement…</span>
+        <MissionCardSkeleton
+          v-for="placeholder in workspace === 'detail' || focusedMission ? 1 : 2"
+          :key="placeholder" :variant="workspace" :focused="!!focusedMission"
+        />
+      </div>
     </div>
     <Dialog
       v-model:visible="deleteOpen"
