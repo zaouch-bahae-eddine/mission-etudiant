@@ -1,3 +1,4 @@
+import { NotificationsController } from './notifications/notifications.controller.js';
 import { Module, StandardSchemaValidationPipe } from '@nestjs/common';
 import { createObserveModule } from '@nestjs/observe';
 import { AppService } from './app.service.js';
@@ -58,7 +59,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
         MessagingModule,
         ReviewsModule,
     ],
-    controllers: [ReviewsController],
+    controllers: [ReviewsController, NotificationsController],
     providers: [
         { provide: APP_PIPE, useClass: StandardSchemaValidationPipe },
         AppService,

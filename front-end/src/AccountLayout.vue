@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useToast } from "primevue/usetoast";
+import { noticeDetail, noticeTitle, useNotifications, type UserNotice } from "./stores/notifications";
 import { PhList } from "@phosphor-icons/vue";
 import Badge from "primevue/badge";
 import { onMounted, onUnmounted, ref, watch } from "vue";
@@ -21,6 +23,50 @@ const desktopQuery = window.matchMedia("(min-width: 1024px)");
 const desktop = ref(desktopQuery.matches);
 const drawerOpen = ref(false);
 const messaging = useMessagingSocket();
+const notifications = useNotifications();
+const toast = useToast();
+
+let toastTimer: ReturnType<typeof setTimeout> | undefined;
+let pending: UserNotice[] = [];
+
+function clearPending() {
+  clearTimeout(toastTimer);
+  toastTimer = undefined;
+  pending = [];
+}
+
+watch(() => sessionStore.session, () => {
+  clearPending();
+  void notifications.refresh();
+}, { immediate: true, flush: "sync" });
+watch(() => notifications.open, open => { if (open) clearPending(); });
+onUnmounted(clearPending);
+messaging.on("notification:read", () => void notifications.refresh());
+messaging.on("notification:new", (item: UserNotice) => {
+  if (item.type === "ACCOUNT_VERIFIED") account.studentVerification = "VERIFIED";
+  if (item.type === "ACCOUNT_MANUAL_REVIEW") account.studentVerification = "MANUAL_REVIEW";
+  if (item.type === "ACCOUNT_REJECTED") account.studentVerification = "REJECTED";
+  if (!notifications.receive(item) || notifications.open || document.hidden) return;
+  pending.push(item);
+  if (toastTimer !== undefined) return;
+  toastTimer = setTimeout(() => {
+    const items = pending;
+    clearPending();
+    const first = items[0];
+    if (!first || notifications.open || document.hidden) return;
+    const submissions = items.every(notice => notice.type === "APPLICATION_RECEIVED");
+    const missionId = "missionId" in first.data ? first.data.missionId : undefined;
+    const sameMission = items.every(notice => "missionId" in notice.data && notice.data.missionId === missionId);
+    toast.add({
+      group: "messaging", severity: "info", life: 5000,
+      summary: items.length === 1 ? noticeTitle(first)
+        : submissions ? `${items.length} nouvelles candidatures` : `${items.length} nouvelles notifications`,
+      detail: items.length === 1 || sameMission
+        ? noticeDetail(first) : "Consultez vos notifications pour voir le détail.",
+    });
+  }, 15_000);
+});
+
 const messagingCache = useMessagingCache();
 const unreadCount = ref(0);
 let messagingUserId: string | undefined;
@@ -62,6 +108,7 @@ watch(messaging.connected, (online) => {
   if (online) {
     refreshUnread();
     refreshConversations();
+    void notifications.refresh();
   }
   else {
     unreadVersion++;
@@ -69,18 +116,18 @@ watch(messaging.connected, (online) => {
     clearTimeout(listTimer);
   }
 });
-messaging.socket.on("message:new", (message: ChatMessage) => {
+messaging.on("message:new", (message: ChatMessage) => {
   messagingCache.receiveMessage(message);
   conversationsChanged();
   if (message.senderId !== messagingUserId) refreshUnread();
 });
-messaging.socket.on("message:read", (receipt: ReadReceipt) => {
+messaging.on("message:read", (receipt: ReadReceipt) => {
   messagingCache.receiveRead(receipt);
   conversationsChanged();
   if (!messagingUserId || receipt.userId === messagingUserId) refreshUnread();
 });
-messaging.socket.on("conversation:new", conversationsChanged);
-messaging.socket.on("conversation:updated", conversationsChanged);
+messaging.on("conversation:new", conversationsChanged);
+messaging.on("conversation:updated", conversationsChanged);
 watch(() => route.name, (name) => {
   if (name === Routes.MESSAGES.name) refreshConversations();
 });

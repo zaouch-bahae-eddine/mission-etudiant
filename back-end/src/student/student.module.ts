@@ -10,6 +10,7 @@ import { SkillService } from './skills/skill.service.js';
 import { StudentSkill } from './student-skills/student-skill.model.js';
 import { StudentSkillService } from './student-skills/student-skill.service.js';
 import { StudentController } from './student.controller.js';
+import { AdminVerificationsController } from './verification/admin-verifications.controller.js';
 import { PublicStudentController } from './public-student.controller.js';
 import { StudentVerificationModule } from './verification/student-verification.module.js';
 import { UsersModule } from '../users/users.module.js';
@@ -52,6 +53,6 @@ import { ConversationCacheModule } from '../messaging/conversation-cache.module.
         SkillService,
         StudentSkillService,
     ],
-    controllers: [StudentController, PublicStudentController],
+    controllers: [StudentController, PublicStudentController, AdminVerificationsController],
 })
 export class StudentModule {}

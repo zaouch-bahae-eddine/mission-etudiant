@@ -1,5 +1,12 @@
 ﻿@import "tailwindcss";
 
+@theme static {
+  --color-mission-title: #281748;
+  --color-violet-700: #6D28D9;
+  --color-violet-800: #5B21B6;
+  --color-violet-900: #4C1D95;
+}
+
 :root {
   --app-hover-duration: 150ms;
 }

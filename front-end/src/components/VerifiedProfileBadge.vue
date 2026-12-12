@@ -13,7 +13,7 @@ const tooltipId = useId();
       role="img"
       aria-label="Identité vérifiée"
       :aria-describedby="tooltipId"
-      class="inline-grid cursor-help place-items-center rounded-full bg-white text-emerald-700 focus-visible:outline-2 focus-visible:outline-emerald-700"
+      class="inline-grid cursor-help place-items-center rounded-full bg-white text-violet-700 focus-visible:outline-2 focus-visible:outline-violet-700"
       :class="overlay ? 'size-5 ring-1 ring-white' : 'size-6'"
     ><PhSealCheck class="size-full" weight="fill" aria-hidden="true" /></span>
     <span

@@ -1,5 +1,8 @@
 import { cursorPage, decodeCursor, encodeCursor } from '../pagination/cursor.js';
-import { type ArgumentsHost, Catch, UseFilters } from '@nestjs/common';
+import { InjectRedis } from '@nestjs-modules/ioredis';
+import type { Redis } from 'ioredis';
+import { verificationChannel } from '../notifications/notification.js';
+import { type ArgumentsHost, Catch, Logger, UseFilters } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { InjectConnection } from '@nestjs/sequelize';
 import {
@@ -99,9 +102,38 @@ export class MessagingGateway implements OnGatewayInit<Namespace> {
         private readonly storage: s3ManagerService,
         @InjectConnection() private readonly sequelize: Sequelize,
         private readonly messaging: MessagingService,
+        @InjectRedis() private readonly redis: Redis,
     ) {}
 
+    notify(userId: number, event: 'notification:new' | 'notification:read', payload?: object) {
+        this.namespace.to(userRoom(String(userId))).emit(event, payload);
+    }
+
+    private verificationSubscriber?: Redis;
+
+    onModuleDestroy() {
+        this.verificationSubscriber?.disconnect();
+    }
+
     afterInit(namespace: Namespace): void {
+        const subscriber = this.redis.duplicate({ enableOfflineQueue: true });
+        this.verificationSubscriber = subscriber;
+        subscriber.on('message', (channel, raw) => {
+            if (channel !== verificationChannel) return;
+            try {
+                const { userId, notice } = JSON.parse(raw);
+                if (Number.isSafeInteger(userId) && ['ACCOUNT_VERIFIED', 'ACCOUNT_REJECTED', 'ACCOUNT_MANUAL_REVIEW'].includes(notice?.type)) {
+                    this.notify(userId, 'notification:new', notice);
+                }
+            } catch {
+                Logger.warn('Invalid verification notification', MessagingGateway.name);
+            }
+        });
+        subscriber.on('ready', () => {
+            void subscriber.subscribe(verificationChannel).catch(() =>
+                Logger.warn('Unable to subscribe to verification decisions', MessagingGateway.name));
+        });
+
         namespace.use(async (socket, next) => {
             try {
                 const token: unknown = socket.handshake.auth.token;

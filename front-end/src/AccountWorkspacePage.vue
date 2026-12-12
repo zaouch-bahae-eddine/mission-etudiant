@@ -58,6 +58,8 @@ import MissionCandidates from "./components/MissionCandidates.vue";
 import MissionContact from "./components/MissionContact.vue";
 import MissionCreationForm from "./components/MissionCreationForm.vue";
 import MissionGallery from "./components/MissionGallery.vue";
+import MissionCardImage from "./components/MissionCardImage.vue";
+import ApplicationDescription from "./components/ApplicationDescription.vue";
 import MissionFeedFiltersForm from "./components/MissionFeedFilters.vue";
 import MissionCategoryLabel from "./components/MissionCategoryLabel.vue";
 import MissionCardContent from "./components/MissionCardContent.vue";
@@ -200,10 +202,7 @@ watch(canContact, (enabled) => {
     messaging.close();
   }
 }, { immediate: true });
-watch(messaging.connected, (online) => {
-  if (online) void loadContacts(true);
-});
-messaging.socket.on("conversation:new", () => void loadContacts(true));
+messaging.on("conversation:new", () => void loadContacts(true));
 
 const requestedPage = computed(() => {
   const value = Number(route.query.page);
@@ -325,13 +324,21 @@ const applicationTitleQuery = ref("");
 const applicationStatus = ref<ApplicationStatus | "">("");
 const applicationTabs = ["", ...Object.keys(statuses) as ApplicationStatus[]] as const;
 const visibleApplications = computed(() => applications.value ?? []);
+const notificationMission = computed(() => {
+  const id = route.query.mission;
+  return props.workspace === "applications" && typeof id === "string" && /^[1-9]\d{0,9}$/.test(id) ? id : undefined;
+});
 const applicationQuery = computed(() => {
   if (props.workspace !== "applications") return "";
   const params = new URLSearchParams();
+  if (notificationMission.value) params.set("missionIds", notificationMission.value);
   if (applicationTitleQuery.value) params.set("q", applicationTitleQuery.value);
   if (applicationStatus.value) params.set("status", applicationStatus.value);
   return params.toString();
 });
+watch(messaging.connected, (online) => {
+  if (online) void loadContacts(true);
+}, { immediate: true });
 watch([() => missionPage.value?.missions, visibleApplications], () => void loadContacts());
 watch(applicationTitle, (title, _, onCleanup) => {
   const timer = setTimeout(() => { applicationTitleQuery.value = title.trim(); }, 250);
@@ -377,6 +384,12 @@ const deleteOpen = ref(false);
 const deleting = ref(false);
 const deleteError = ref("");
 const listVersion = ref(0);
+watch(() => route.query.notification, (id) => {
+  if (!id) return;
+  applicationTitle.value = applicationTitleQuery.value = "";
+  applicationStatus.value = "";
+  listVersion.value++;
+});
 const updatingMissionStatus = reactive(new Set<number>());
 const missionStatusErrors = reactive(new Map<number, string>());
 const applying = reactive(new Set<number>());
@@ -674,7 +687,7 @@ async function apply(mission: Mission) {
               <template v-else>
                 <div class="flex flex-wrap items-baseline justify-between gap-2">
                   <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                    <h2 class="min-w-0 wrap-anywhere text-lg font-bold">{{ mission.title }}</h2>
+                    <h2 class="min-w-0 wrap-anywhere text-lg font-bold text-mission-title">{{ mission.title }}</h2>
                     <Badge
                       v-if="workspace === 'myMissions' && mission.status" class="shrink-0"
                       :value="missionStatusTags[mission.status].label" :severity="missionStatusTags[mission.status].severity"
@@ -690,6 +703,7 @@ async function apply(mission: Mission) {
             </slot>
             <MissionCandidates
               v-if="workspace === 'myMissions'" :mission-id="mission.id" :count="mission.applicationCount"
+              :initially-expanded="!!focusedMission && !!route.query.notification"
               :mission-completed="mission.status === 'COMPLETED'"
               :reviewed-user-ids="eligibleRecipients.get(mission.id) ?? []"
               @review-closed="reviewClosed(mission.id)" @decision-changed="reviewVersion++"
@@ -777,6 +791,9 @@ async function apply(mission: Mission) {
         <RoutePaginator v-else-if="workspace === 'myMissions' && !focusedMission" :page="page" :page-size="missionPage.pageSize" :total-records="missionPage.totalRecords" />
       </template>
       <template v-else-if="workspace === 'applications'">
+        <RouterLink v-if="notificationMission" :to="{ name: Routes.APPLICATIONS.name }" class="text-sm font-semibold text-violet-800 hover:underline">
+          Voir toutes mes candidatures
+        </RouterLink>
         <label class="grid gap-1 text-sm font-semibold">
           Rechercher par titre
           <span class="relative min-w-0">
@@ -803,10 +820,10 @@ async function apply(mission: Mission) {
                 <li v-for="application in visibleApplications" :key="application.id" class="grid gap-3 rounded-2xl border border-slate-200 bg-white p-5">
                   <div class="flex flex-wrap items-start justify-between gap-3">
                     <div>
-                      <h2 class="font-bold wrap-anywhere">
+                      <h2 class="font-bold wrap-anywhere text-mission-title">
                         <RouterLink
                           v-if="application.mission" :to="{ name: Routes.MISSION_DETAILS.name, params: { id: application.mission.id } }"
-                          class="text-violet-900 hover:underline"
+                          class="hover:underline"
                         >{{ application.mission.title }}</RouterLink>
                         <template v-else>{{ application.missionTitle || `Mission n° ${application.missionId}` }}</template>
                       </h2>
@@ -814,45 +831,48 @@ async function apply(mission: Mission) {
                     </div>
                     <Badge :value="statuses[application.status]?.label ?? application.status" :severity="statuses[application.status]?.tone ?? 'secondary'" />
                   </div>
-                  <MissionCategoryLabel :category-id="application.missionCategoryId ?? application.mission?.categoryId" />
                   <template v-if="application.mission">
                     <div class="flex flex-wrap items-baseline justify-between gap-2">
                       <MissionSchedule :location="application.mission.location" :datetime="application.mission.datetime" />
-                      <MissionPriceBadge :price="application.mission.price" />
                     </div>
-                    <p class="whitespace-pre-wrap wrap-anywhere text-sm text-slate-700">{{ application.mission.description }}</p>
-                    <div class="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-3">
+                    <MissionGallery v-if="application.mission.images?.length" :images="application.mission.images" />
+                    <MissionCategoryLabel :category-id="application.missionCategoryId ?? application.mission?.categoryId" />
+                    <ApplicationDescription :description="application.mission.description" />
+                    <MissionPriceBadge :price="application.mission.price" class="ml-auto"/>
+                    <div class="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3">
                       <MissionAuthor
                         :id="application.mission.authorId" :name="application.mission.authorName"
                         :avatar-url="application.mission.authorAvatarUrl" :has-public-profile="application.mission.authorHasPublicProfile"
                       />
-                      <MissionContact
-                        v-if="conversationIds" :mission="application.mission"
-                        :recipient-id="application.mission.authorId" :recipient-name="application.mission.authorName"
-                        :recipient-avatar-url="application.mission.authorAvatarUrl"
-                        :conversation-id="conversationIds.get(contactKey(application.mission.id, application.mission.authorId))"
-                        @started="conversationStarted(application.mission, $event)"
-                      />
-                      <ReviewForm
-                        v-if="application.status === 'ACCEPTED' && eligibleRecipients.get(application.mission.id)?.includes(application.mission.authorId)"
-                        :mission-id="application.mission.id" :reviewed-user-id="application.mission.authorId"
-                        :recipient-name="application.mission.authorName"
-                        @saved="reviewClosed(application.mission.id)" @unavailable="reviewClosed(application.mission.id)"
-                      />
+                      <div class="flex flex-wrap items-center justify-between gap-2">
+                        <MissionContact
+                          v-if="conversationIds" :mission="application.mission"
+                          :recipient-id="application.mission.authorId" :recipient-name="application.mission.authorName"
+                          :recipient-avatar-url="application.mission.authorAvatarUrl"
+                          :conversation-id="conversationIds.get(contactKey(application.mission.id, application.mission.authorId))"
+                          @started="conversationStarted(application.mission, $event)"
+                        />
+                        <ReviewForm
+                          v-if="application.status === 'ACCEPTED' && eligibleRecipients.get(application.mission.id)?.includes(application.mission.authorId)"
+                          :mission-id="application.mission.id" :reviewed-user-id="application.mission.authorId"
+                          :recipient-name="application.mission.authorName"
+                          @saved="reviewClosed(application.mission.id)" @unavailable="reviewClosed(application.mission.id)"
+                        />
+                      </div>
                     </div>
                   </template>
                   <p v-else class="text-sm text-slate-600">Cette mission n’est plus disponible.</p>
                 </li>
               </ul>
-              <div v-else-if="!applications && !applicationsError" role="status" class="grid gap-3">
+              <div v-if="loadingMoreApplications || (!applications && !applicationsError)" role="status" class="grid gap-3" :class="{ 'mt-3': loadingMoreApplications }">
                 <span class="sr-only">Chargement des candidatures…</span>
                 <MissionCardSkeleton v-for="placeholder in 2" :key="placeholder" variant="applications" />
               </div>
-              <p v-else-if="applications && !applicationCursor" role="status" class="rounded-2xl border border-slate-200 bg-white p-5 text-slate-700">
+              <p v-else-if="applications && !visibleApplications.length && !applicationCursor" role="status" class="rounded-2xl border border-slate-200 bg-white p-5 text-slate-700">
                 {{ applicationQuery ? "Aucune candidature ne correspond aux filtres." : sections.applications.empty }}
               </p>
-              <span v-if="applications" role="status" class="sr-only">
-                {{ loadingMoreApplications ? "Chargement des candidatures suivantes…" : `${visibleApplications.length} candidature(s) affichée(s).` }}
+              <span v-if="visibleApplications.length && !loadingMoreApplications" role="status" class="sr-only">
+                {{ visibleApplications.length }} candidature(s) affichée(s).
               </span>
               <div v-if="applicationCursor || applicationsError" class="mt-3 grid justify-items-start gap-2">
                 <Message v-if="applicationsError" severity="error">{{ applicationsError }}</Message>

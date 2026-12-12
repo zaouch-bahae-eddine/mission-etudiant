@@ -18,7 +18,18 @@ app.use(router);
 app.use(PrimeVue, {
   theme: {
     preset: definePreset(Aura, {
-      semantic: { transitionDuration: "var(--app-hover-duration)" },
+      semantic: {
+        transitionDuration: "var(--app-hover-duration)",
+        primary: {
+          ...Aura.primitive?.violet,
+          700: "var(--color-violet-700)",
+          800: "var(--color-violet-800)",
+          900: "var(--color-violet-900)",
+          color: "{primary.700}",
+          hoverColor: "{primary.800}",
+          activeColor: "{primary.900}",
+        },
+      },
     }),
     options: {
         darkModeSelector: "none"

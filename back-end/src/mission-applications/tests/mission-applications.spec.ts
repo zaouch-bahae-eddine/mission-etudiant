@@ -4,6 +4,8 @@ import { getRedisConnectionToken } from '@nestjs-modules/ioredis';
 import type { Redis } from 'ioredis';
 import request from 'supertest';
 import { vi } from 'vitest';
+import { MissionImage } from '../../missions/mission-image.model.js';
+import { s3ManagerService } from '../../s3/s3-manager.service.js';
 import { MissionsService } from '../../missions/missions.service.js';
 import { MissionSpecHelper } from '../../missions/tests/mission-spec-helper.js';
 import { getTestingModule } from '../../test/setup.js';
@@ -298,7 +300,13 @@ describe('Mission applications (HTTP and PostgreSQL)', () => {
         const http = request(app.getHttpServer());
         const own = () => http.get('/mission-applications/me').set('Authorization', student.authorization);
         const received = () => http.get(`/mission/${shared.id}/applications`).set('Authorization', owner.authorization);
+        const sign = vi.spyOn(getTestingModule().get(s3ManagerService), 'signDownloadUrl')
+            .mockImplementation(async (key) => 'https://example.org/' + key);
         try {
+            await MissionImage.bulkCreate([
+                { missionId: shared.id, position: 1, objectKey: 'second.jpg' },
+                { missionId: shared.id, position: 0, objectKey: 'first.jpg' },
+            ]);
             const [oldest] = await MissionApplication.bulkCreate([
                 { missionId: shared.id, userId: student.id, status: MissionApplicationStatus.ACCEPTED },
                 ...others.map(({ id }) => ({ missionId: id, userId: student.id })),
@@ -320,10 +328,15 @@ describe('Mission applications (HTTP and PostgreSQL)', () => {
             const { body: byTitle } = await own().query({ q: 'reparation VELO' }).expect(200);
             expect(byTitle).toMatchObject({ applications: [{ id: oldest.id }], nextCursor: null });
             const { body: byMission } = await own().query({ missionIds: String(shared.id) }).expect(200);
+            expect(byMission.applications[0].mission.images).toEqual([
+                { id: expect.any(String), position: 0, url: 'https://example.org/first.jpg' },
+                { id: expect.any(String), position: 1, url: 'https://example.org/second.jpg' },
+            ]);
             expect(byMission).toMatchObject({ applications: [{ id: oldest.id }], nextCursor: null });
             await http.get(`/mission/${shared.id}/applications`).set('Authorization', student.authorization).expect(404);
             await http.get('/mission-applications/me').expect(401);
         } finally {
+            sign.mockRestore();
             await redis.del(userKey, missionKey);
             await MissionApplication.destroy({ where: { missionId: missionIds } });
             await Promise.all([shared, ...others].map((mission) => mission.destroy({ force: true })));

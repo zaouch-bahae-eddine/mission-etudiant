@@ -39,8 +39,8 @@ const titleId = useId();
     <div class="flex min-w-0 flex-col gap-2.5">
       <header class="grid gap-1.5">
         <h2
-          :id="titleId" class="wrap-anywhere text-lg font-bold"
-          :class="{ 'inline-flex max-w-full items-baseline gap-1.5 leading-snug text-slate-950 group-hover:text-violet-700 group-focus-visible:text-violet-700': to }"
+          :id="titleId" class="text-mission-title wrap-anywhere text-lg font-bold"
+          :class="{ 'inline-flex max-w-full items-baseline gap-1.5 leading-snug group-hover:text-violet-700 group-focus-visible:text-violet-700': to }"
         >
           <span class="min-w-0 wrap-anywhere">{{ mission.title }}</span>
           <PhArrowUpRight v-if="to" class="size-3.5 shrink-0 self-center text-violet-600" aria-hidden="true" />

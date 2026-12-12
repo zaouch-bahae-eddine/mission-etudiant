@@ -172,7 +172,7 @@ async function submit() {
           >
             <template #option="{ option }">
               <span class="grid gap-1">
-                <span>{{ option.title }}</span>
+                <span class="text-mission-title">{{ option.title }}</span>
                 <MissionCategoryLabel :category-id="option.categoryId" />
               </span>
             </template>

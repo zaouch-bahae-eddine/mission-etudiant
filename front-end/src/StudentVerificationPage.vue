@@ -8,6 +8,7 @@ import Message from "primevue/message";
 import ToggleSwitch from "primevue/toggleswitch";
 import PageHeader from "./components/PageHeader.vue";
 import { useSessionStore } from "./stores/session";
+import { manualReviewMessage } from "./stores/notifications";
 
 const props = defineProps<{ embedded?: boolean; status?: string | null }>();
 const emit = defineEmits<{ submitted: [status: string] }>();
@@ -24,7 +25,7 @@ const maxFileSize = 5 * 1024 * 1024;
 const statuses: Record<string, { label: string; severity: "success" | "warn" | "error" | "info" }> = {
   VERIFIED: { label: "Identité vérifiée", severity: "success" },
   REJECTED: { label: "Demande refusée", severity: "error" },
-  MANUAL_REVIEW: { label: "Vérification manuelle requise", severity: "warn" },
+  MANUAL_REVIEW: { label: manualReviewMessage, severity: "info" },
   RESUBMISSION_REQUIRED: { label: "Nouvelles pièces demandées", severity: "warn" },
   TECHNICAL_ERROR: { label: "Erreur de traitement", severity: "error" },
   PENDING: { label: "Demande en attente", severity: "info" },
@@ -146,7 +147,7 @@ async function submit(event: Event) {
 
           <Message v-else-if="embedded && status && status !== 'REJECTED'"
             :severity="statuses[status]?.severity ?? 'info'">
-            <template v-if="['PENDING', 'PROCESSING', 'MANUAL_REVIEW', 'AUTO_CHECK_PASSED'].includes(status)">
+            <template v-if="['PENDING', 'PROCESSING', 'AUTO_CHECK_PASSED'].includes(status)">
               Ta demande de vérification est en cours de traitement.
             </template>
             <template v-else>{{ statuses[status]?.label ?? 'Statut de la vérification indisponible.' }}</template>

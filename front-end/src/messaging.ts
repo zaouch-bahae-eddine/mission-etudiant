@@ -1,5 +1,6 @@
 import { io } from "socket.io-client";
-import { onScopeDispose, ref, watch } from "vue";
+import { defineStore } from "pinia";
+import { computed, markRaw, onScopeDispose, ref, watch } from "vue";
 import { useSessionStore } from "./stores/session";
 
 export type Conversation = {
@@ -68,7 +69,7 @@ type Requests = {
   "message:unread": [Record<string, never>, { count: number; userId: string }];
 };
 
-export function useMessagingSocket() {
+const useMessagingConnection = defineStore("messagingConnection", () => {
   const session = useSessionStore();
   const connected = ref(false);
   const connectionError = ref("");
@@ -77,30 +78,30 @@ export function useMessagingSocket() {
     auth: (callback) => callback({ token: session.session?.accessToken }),
     timeout: 5000,
   });
-  let active = false;
+  const clients = new Set<symbol>();
   let recovering = false;
   let retriedAuthentication = false;
 
-  function connect() {
-    if (!session.session) return;
-    active = true;
+  function acquire(client: symbol) {
+    clients.add(client);
+    if (socket.active || recovering) return;
     retriedAuthentication = false;
     connectionError.value = "";
     socket.connect();
   }
 
   async function recover() {
-    if (!active || recovering || !session.session) return;
+    if (!clients.size || recovering || !session.session) return;
     const account = session.session;
     recovering = true;
     try {
       const response = await session.fetchAuthenticated("api/users/me");
       if (!response?.ok) throw new Error();
-      if (active && session.session === account) socket.connect();
+      if (clients.size && session.session === account) socket.connect();
     } catch {
-      if (active) connectionError.value = "Impossible de rétablir la connexion à la messagerie.";
+      if (clients.size && session.session === account) connectionError.value = "Impossible de rétablir la connexion à la messagerie.";
     } finally {
-      recovering = false;
+      if (session.session === account) recovering = false;
     }
   }
 
@@ -122,19 +123,59 @@ export function useMessagingSocket() {
     }
   });
   const close = () => {
-    active = false;
+    clients.clear();
+    connectionError.value = "";
+    recovering = false;
     retriedAuthentication = false;
     socket.disconnect();
   };
   watch(() => session.session, close, { flush: "sync" });
   onScopeDispose(close);
 
+  function release(client: symbol) {
+    if (clients.delete(client) && !clients.size) close();
+  }
+
+  return { socket: markRaw(socket), connected, connectionError, acquire, release };
+});
+
+export function useMessagingSocket() {
+  const session = useSessionStore();
+  const shared = useMessagingConnection();
+  const { socket } = shared;
+  const client = Symbol();
+  const active = ref(false);
+  const connected = computed(() => active.value && shared.connected);
+  const connectionError = computed(() => active.value ? shared.connectionError : "");
+
+  function connect() {
+    if (!session.session) return;
+    shared.acquire(client);
+    active.value = true;
+  }
+
+  function close() {
+    active.value = false;
+    shared.release(client);
+  }
+
+  watch(() => session.session, close, { flush: "sync" });
+  onScopeDispose(close);
+
+  function on<T>(event: string, handler: (data: T) => void) {
+    const listener = (data: T) => {
+      if (active.value) handler(data);
+    };
+    socket.on(event, listener);
+    onScopeDispose(() => socket.off(event, listener));
+  }
+
   async function request<Event extends keyof Requests>(event: Event, data: Requests[Event][0]): Promise<Requests[Event][1]> {
-    if (!socket.connected) throw new Error("La messagerie est déconnectée.");
+    if (!connected.value) throw new Error("La messagerie est déconnectée.");
     const account = session.session;
     const timeout = event === "message:send" && "photo" in data && data.photo ? 20000 : 7000;
     const result = await socket.timeout(timeout).emitWithAck(event, data);
-    if (!active || session.session !== account) throw new Error("La session de messagerie a changé.");
+    if (!active.value || session.session !== account) throw new Error("La session de messagerie a changé.");
     if (!result || result.error) throw new Error(result?.error || "La messagerie est indisponible.");
     return result;
   }
@@ -152,5 +193,5 @@ export function useMessagingSocket() {
     return { userId, conversations: [...conversations.values()] };
   }
 
-  return { socket, connected, connectionError, connect, close, request, listMatchingConversations };
+  return { on, emit: socket.emit.bind(socket), connected, connectionError, connect, close, request, listMatchingConversations };
 }

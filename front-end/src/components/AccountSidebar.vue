@@ -6,6 +6,7 @@ import Badge from "primevue/badge";
 import { Routes, verificationAnchor } from "../router";
 import { useAccountStore } from "../stores/account";
 import PublicStudentAvatar from "./PublicStudentAvatar.vue";
+import NotificationBell from "./NotificationBell.vue";
 import SiteBrand from "./SiteBrand.vue";
 import VerifiedProfileBadge from "./VerifiedProfileBadge.vue";
 
@@ -39,37 +40,37 @@ const links = [
             <PublicStudentAvatar class="size-11" :name="name" :url="account.profile?.avatarUrl ?? null" />
             <VerifiedProfileBadge v-if="account.studentVerification === 'VERIFIED'" overlay />
           </span>
-          <span class="grid min-w-0">
+          <span class="grid min-w-0 gap-0.5">
             <span v-if="name" class="wrap-anywhere font-bold">{{ name }}</span>
+            <span class="text-sm font-medium text-violet-700">Voir mon profil</span>
           </span>
         </RouterLink>
       </div>
-      <p v-if="account.profile?.email" :title="account.profile.email" class="min-w-0 truncate text-sm text-slate-700">{{ account.profile.email }}</p>
       <RouterLink
         v-if="account.studentVerification !== undefined && account.studentVerification !== 'VERIFIED'"
         :to="{ name: Routes.PROFILE.name, hash: verificationAnchor }"
         class="inline-flex w-fit items-center gap-2 rounded-md py-1 text-sm font-semibold text-violet-800 hover:bg-violet-100 focus-visible:outline-2"
         @click="emit('navigate')"
       ><PhShieldCheck class="size-4 shrink-0" aria-hidden="true" weight="fill" /> Vérifier mon compte</RouterLink>
-      <p v-if="account.profile?.city" class="wrap-anywhere text-sm text-slate-600">{{ account.profile.city }}</p>
     </div>
 
     <nav class="grid gap-1" aria-label="Espace personnel">
-      <RouterLink
-        v-for="link in links"
-        :key="link.route"
-        :to="{ name: link.route }"
-        class="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-800 hover:bg-violet-50 focus-visible:outline-2 focus-visible:outline-offset-2"
-        active-class="bg-violet-100 text-violet-900"
-        @click="emit('navigate')"
-      >
-        <component :is="link.icon" class="size-5 shrink-0" aria-hidden="true" />
-        {{ link.label }}
-        <template v-if="link.route === Routes.MESSAGES.name && unreadCount">
-          <Badge :value="unreadCount > 99 ? '99+' : unreadCount" severity="danger" class="ml-auto" aria-hidden="true" />
-          <span class="sr-only"> {{ unreadCount }} {{ unreadCount === 1 ? 'message non lu' : 'messages non lus' }}</span>
-        </template>
-      </RouterLink>
+      <template v-for="link in links" :key="link.route">
+        <NotificationBell v-if="link.route === Routes.MESSAGES.name" @navigate="emit('navigate')" />
+        <RouterLink
+          :to="{ name: link.route }"
+          class="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-800 hover:bg-violet-50 focus-visible:outline-2 focus-visible:outline-offset-2"
+          active-class="bg-violet-100 text-violet-900"
+          @click="emit('navigate')"
+        >
+          <component :is="link.icon" class="size-5 shrink-0" aria-hidden="true" />
+          {{ link.label }}
+          <template v-if="link.route === Routes.MESSAGES.name && unreadCount">
+            <Badge :value="unreadCount > 99 ? '99+' : unreadCount" severity="danger" class="ml-auto" aria-hidden="true" />
+            <span class="sr-only"> {{ unreadCount }} {{ unreadCount === 1 ? 'message non lu' : 'messages non lus' }}</span>
+          </template>
+        </RouterLink>
+      </template>
     </nav>
 
     <div class="mt-auto border-t border-slate-200 pt-4">

@@ -13,22 +13,19 @@ import { type Transaction } from 'sequelize';
 import { Sequelize } from 'sequelize-typescript';
 import { FileManagerService } from '../file/file-manager.service.js';
 import { s3ManagerService } from '../s3/s3-manager.service.js';
+import { MissionImageReader, missionImageBucket as bucket, type PublicMissionImage } from './mission-image-reader.js';
 import { MissionImage } from './mission-image.model.js';
 import { Mission } from './mission.model.js';
 import { MissionsService } from './missions.service.js';
 
 export const MAX_MISSION_IMAGES = 3;
 export const MAX_MISSION_IMAGE_BYTES = 5 * 1024 * 1024;
-const bucket = 'AWS_MISSION_IMAGES_BUCKET';
-const urlLifetime = 15 * 60;
 const allowedTypes = {
     '.jpg': ['image/jpeg'],
     '.jpeg': ['image/jpeg'],
     '.png': ['image/png'],
     '.webp': ['image/webp'],
 };
-
-type PublicMissionImage = { id: string; position: number; url: string };
 
 @Injectable()
 export class MissionImagesService {
@@ -39,6 +36,7 @@ export class MissionImagesService {
         @InjectModel(Mission) private readonly missions: typeof Mission,
         @InjectConnection() private readonly sequelize: Sequelize,
         private readonly missionsService: MissionsService,
+        private readonly reader: MissionImageReader,
         private readonly files: FileManagerService,
         private readonly storage: s3ManagerService,
     ) {}
@@ -90,17 +88,7 @@ export class MissionImagesService {
 
     async attachImages(missions: Mission[]) {
         if (!missions.length) return missions;
-        const rows = await this.images.findAll({
-            where: { missionId: missions.map(({ id }) => id) },
-            order: [['position', 'ASC'], ['id', 'ASC']],
-        });
-        const byMission = new Map<number, PublicMissionImage[]>();
-        const signed = await Promise.all(rows.map((image) => this.sign(image)));
-        for (const [index, image] of rows.entries()) {
-            const images = byMission.get(image.missionId) ?? [];
-            images.push(signed[index]);
-            byMission.set(image.missionId, images);
-        }
+        const byMission = await this.reader.byMission(missions.map(({ id }) => Number(id)));
         for (const mission of missions) {
             mission.setDataValue('images', byMission.get(Number(mission.id)) ?? []);
         }
@@ -148,7 +136,7 @@ export class MissionImagesService {
             });
             uploaded.push(objectKey);
             const image = await this.images.create({ missionId, objectKey, position: positions[index] }, { transaction });
-            created.push(await this.sign(image));
+            created.push(await this.reader.sign(image));
         }
         return created;
     }
@@ -164,12 +152,5 @@ export class MissionImagesService {
             }
             throw error;
         }
-    }
-
-    private async sign(image: MissionImage): Promise<PublicMissionImage> {
-        const url = await this.storage.signDownloadUrl(image.objectKey, bucket, urlLifetime).catch(() => {
-            throw new ServiceUnavailableException('Impossible de générer le lien de l’image. Réessayez.');
-        });
-        return { id: String(image.id), position: image.position, url };
     }
 }

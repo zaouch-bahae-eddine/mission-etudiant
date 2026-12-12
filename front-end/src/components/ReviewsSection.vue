@@ -48,7 +48,7 @@ function categoryName(id?: number | null) {
             class="size-8 shrink-0 rounded-lg object-cover" loading="lazy"
           />
           <span class="grid min-w-0">
-            <span class="wrap-anywhere text-sm font-semibold text-violet-950">{{ review.missionTitle }}</span>
+            <span class="wrap-anywhere text-sm font-semibold text-mission-title">{{ review.missionTitle }}</span>
             <span class="wrap-anywhere text-xs text-violet-700">
               {{ categoryName(review.missionCategoryId) ?? (review.missionCategoryId ? "Catégorie de mission" : "Sans catégorie") }}
             </span>

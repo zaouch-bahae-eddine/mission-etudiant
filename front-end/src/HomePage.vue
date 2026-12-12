@@ -96,7 +96,7 @@ const examples = [
             >
               <span class="mission-icon" aria-hidden="true"><component :is="example.icon" :size="28" /></span>
               <p class="category">{{ example.category }}</p>
-              <h3>{{ example.title }}</h3>
+              <h3 class="text-mission-title">{{ example.title }}</h3>
               <p>{{ example.description }}</p>
             </li>
           </ul>
@@ -133,7 +133,7 @@ const examples = [
 .home {
   --ink: #201936;
   --muted: #514a61;
-  --purple: #5836b6;
+  --purple: var(--color-violet-700);
   --paper: #fffcf6;
   min-height: 100vh;
   background: var(--paper);
@@ -216,7 +216,7 @@ const examples = [
 }
 .account-action:hover,
 .primary-action:hover {
-  background: #422489;
+  background: var(--color-violet-800);
 }
 .secondary-action {
   border-color: #c9bddc;

@@ -71,6 +71,11 @@ const options = computed<CalendarOptions>(() => ({
   selectable: !props.busy,
   editable: !props.busy,
   eventResizableFromStart: true,
+  eventClass: "availability-slot",
+  eventInnerClass: "availability-content",
+  eventTitleClass: "availability-title",
+  eventTimeClass: "availability-time",
+  slotLaneClass: ({ isMinor }) => isMinor ? "availability-half-hour" : "",
   eventTimeFormat: { hour: "2-digit", minute: "2-digit", hour12: false },
   events: events.value,
   selectAllow: ({ startStr, endStr, allDay }) => !allDay && !!toRange(startStr, endStr),
@@ -89,7 +94,49 @@ const options = computed<CalendarOptions>(() => ({
 </script>
 
 <template>
-  <div class="overflow-x-auto">
+  <div class="availability-calendar overflow-x-auto">
     <FullCalendar class="min-w-[42rem]" :options="options" />
   </div>
 </template>
+
+<style scoped>
+.availability-calendar {
+  --fc-monarch-background: #fff;
+  --fc-monarch-border: #eae7ef;
+  --fc-monarch-strong-border: var(--fc-monarch-border);
+  --fc-monarch-foreground: #77738a;
+  --fc-monarch-muted-foreground: var(--fc-monarch-foreground);
+  --fc-monarch-event: #ede9fe;
+  --fc-monarch-event-contrast: var(--color-violet-800);
+  background-color: var(--fc-monarch-background);
+}
+
+.availability-calendar :deep(.availability-half-hour) {
+  border-color: #f0edf5;
+}
+
+.availability-calendar :deep(.availability-slot) {
+  background-color: var(--fc-monarch-event);
+  border: 0;
+  border-left: 4px solid #8b5cf6;
+  border-radius: 6px;
+  transition: background-color var(--app-hover-duration) ease-out;
+}
+
+.availability-calendar :deep(.availability-slot:hover) {
+  background-color: #ddd6fe;
+}
+
+.availability-calendar :deep(.availability-content) {
+  padding: 8px;
+}
+
+.availability-calendar :deep(.availability-title) {
+  color: var(--color-violet-800);
+  font-weight: 600;
+}
+
+.availability-calendar :deep(.availability-time) {
+  color: var(--color-violet-700);
+}
+</style>

@@ -1,16 +1,20 @@
+import { insertNotification } from '../notifications/notification.js';
 import {
     BadRequestException,
     ConflictException,
     ForbiddenException,
     Injectable,
+    Inject,
     NotFoundException,
 } from '@nestjs/common';
 import { InjectConnection, InjectModel } from '@nestjs/sequelize';
 import { literal, Op, QueryTypes, type Transaction, type WhereOptions, UniqueConstraintError } from 'sequelize';
 import { Sequelize } from 'sequelize-typescript';
+import { MessagingGateway } from '../messaging/messaging.gateway.js';
 import { CacheService } from '../cache/cache.service.js';
 import { cursorPage, decodeCursor, encodeCursor } from '../pagination/cursor.js';
 import { applicationIdSchema, type ApplicationPageQuery, type UserApplicationPageQuery } from './mission-application.dto.js';
+import { MissionImageReader } from '../missions/mission-image-reader.js';
 import { Mission } from '../missions/mission.model.js';
 import { StudentProfile } from '../student/profile/student-profile.model.js';
 import { User } from '../users/user.model.js';
@@ -57,6 +61,7 @@ function toListItem({
 @Injectable()
 export class MissionApplicationsRepository {
     constructor(
+        @Inject(MissionImageReader) private readonly imageReader: MissionImageReader,
         @InjectModel(MissionApplication)
         private readonly applications: typeof MissionApplication,
         @InjectModel(Mission)
@@ -69,7 +74,24 @@ export class MissionApplicationsRepository {
         @InjectConnection()
         private readonly sequelize: Sequelize,
         private readonly cache: CacheService,
+        @Inject(MessagingGateway) private readonly gateway: MessagingGateway,
     ) {}
+
+    private async notify(
+        transaction: Transaction, mission: Mission, application: MissionApplication,
+        event: MissionApplicationStatus | 'RECEIVED',
+    ) {
+        const student = Number(application.userId);
+        const toAuthor = event === 'RECEIVED' || event === MissionApplicationStatus.WITHDRAWN;
+        const recipient = toAuthor ? mission.authorId : student;
+        const actor = toAuthor ? student : mission.authorId;
+        if (recipient === actor) return;
+
+        const data = { missionId: mission.id, missionTitle: mission.title, applicationId: application.id, count: 1 };
+        const notice = await insertNotification(this.sequelize, transaction, recipient, actor, 'APPLICATION_' + event, data);
+        transaction.afterCommit(() => this.gateway.notify(recipient, 'notification:new', notice));
+    }
+
     async create(
         missionId: number,
         userId: number,
@@ -81,10 +103,12 @@ export class MissionApplicationsRepository {
                     if (mission.authorId === userId) {
                         throw new ForbiddenException('Cannot apply to your own mission');
                     }
-                    return this.applications.create(
+                    const created = await this.applications.create(
                         { missionId, userId },
                         { transaction },
                     );
+                    await this.notify(transaction, mission, created, 'RECEIVED');
+                    return created;
                 },
             );
             await this.cache.invalidate(
@@ -114,7 +138,11 @@ export class MissionApplicationsRepository {
             paranoid: false,
         });
         const byId = new Map(missions.map((mission) => [String(mission.id), mission]));
-        const identities = await this.findIdentities(missions.filter((mission) => !mission.deletedAt).map(({ authorId }) => authorId));
+        const visible = missions.filter((mission) => !mission.deletedAt);
+        const [identities, images] = await Promise.all([
+            this.findIdentities(visible.map(({ authorId }) => authorId)),
+            this.imageReader.byMission(visible.map(({ id }) => Number(id))),
+        ]);
         const applications = items.map((application) => {
             const mission = byId.get(String(application.missionId));
             const author = mission && identities.get(String(mission.authorId));
@@ -126,6 +154,7 @@ export class MissionApplicationsRepository {
                     id: Number(mission.id),
                     title: mission.title,
                     description: mission.description,
+                    images: images.get(Number(mission.id)) ?? [],
                     location: mission.location,
                     datetime: mission.datetime,
                     price: mission.price,
@@ -287,7 +316,9 @@ export class MissionApplicationsRepository {
                 if (!canChange) {
                     throw new ConflictException('Application status cannot be changed');
                 }
-                return application.update({ status }, { transaction });
+                await application.update({ status }, { transaction });
+                await this.notify(transaction, mission, application, status);
+                return application;
             },
         );
         await this.cache.invalidate(

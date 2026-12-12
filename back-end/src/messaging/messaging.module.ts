@@ -30,6 +30,6 @@ import { MessagingService } from './messaging.service.js';
         MessagingGateway,
         MessagingService,
     ],
-    exports: [ConversationsRepository, ConversationParticipantsRepository, MessagesRepository],
+    exports: [MessagingGateway, ConversationsRepository, ConversationParticipantsRepository, MessagesRepository],
 })
 export class MessagingModule {}

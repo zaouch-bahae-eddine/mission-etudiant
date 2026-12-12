@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { PhArrowCounterClockwise, PhArrowsClockwise, PhCaretDown, PhCheck, PhUsersThree, PhX } from "@phosphor-icons/vue";
-import { onUnmounted, ref, useId } from "vue";
+import { onMounted, onUnmounted, ref, useId } from "vue";
 import { useRouter } from "vue-router";
 import Button from "primevue/button";
 import Badge from "primevue/badge";
@@ -33,7 +33,7 @@ function hasDecision(status: ApplicationStatus) {
   return status === "ACCEPTED" || status === "REJECTED";
 }
 
-const props = defineProps<{ missionId: number; reviewedUserIds: number[]; count?: number; missionCompleted?: boolean }>();
+const props = defineProps<{ initiallyExpanded?: boolean; missionId: number; reviewedUserIds: number[]; count?: number; missionCompleted?: boolean }>();
 const emit = defineEmits<{ reviewClosed: []; decisionChanged: [] }>();
 const sessionStore = useSessionStore();
 const router = useRouter();
@@ -83,6 +83,10 @@ async function load(cursor?: string) {
     loading.value = false;
   }
 }
+
+onMounted(() => {
+  if (props.initiallyExpanded) toggle();
+});
 
 function toggle() {
   expanded.value = !expanded.value;

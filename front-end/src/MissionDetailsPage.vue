@@ -13,7 +13,7 @@ import MissionPriceBadge from "./components/MissionPriceBadge.vue";
       <MissionCardContent v-if="!mission.images?.length" :mission="mission" full-description />
       <template v-else>
         <div class="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 class="wrap-anywhere text-2xl font-bold">{{ mission.title }}</h2>
+          <h2 class="wrap-anywhere text-2xl font-bold text-mission-title">{{ mission.title }}</h2>
           <MissionPriceBadge :price="mission.price" />
         </div>
         <MissionSchedule :location="mission.location" :datetime="mission.datetime" />

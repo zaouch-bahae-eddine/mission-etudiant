@@ -201,12 +201,12 @@ watch(() => session.session, (account) => {
 }, { immediate: true });
 watch(messaging.connected, (online) => {
   if (online) void loadConversations();
-});
+}, { immediate: true });
 watch(() => profile.value?.id, () => {
   conversations.value = [];
   void loadConversations();
 });
-messaging.socket.on("message:new", () => void loadConversations());
+messaging.on("message:new", () => void loadConversations());
 
 watch([() => profile.value?.id, missionsPage], async ([id, page], _, onCleanup) => {
   missions.value = undefined;
@@ -345,7 +345,7 @@ const mobilityDetails = computed(() => {
               <li v-for="mission in visibleMissions" :key="mission.id" class="grid gap-2 rounded-xl border border-slate-200 p-4">
                 <div class="flex flex-wrap items-baseline justify-between gap-2">
                   <h3 class="font-bold wrap-anywhere">
-                    <RouterLink :to="{ name: Routes.MISSION_DETAILS.name, params: { id: mission.id } }" class="text-violet-800 hover:underline">
+                    <RouterLink :to="{ name: Routes.MISSION_DETAILS.name, params: { id: mission.id } }" class="text-mission-title hover:underline">
                       {{ mission.title }}
                     </RouterLink>
                   </h3>

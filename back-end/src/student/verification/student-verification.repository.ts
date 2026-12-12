@@ -1,6 +1,10 @@
-import { Injectable } from '@nestjs/common';
-import { InjectModel } from '@nestjs/sequelize';
-import { literal, type Transaction } from 'sequelize';
+import { Injectable, Logger } from '@nestjs/common';
+import { InjectConnection, InjectModel } from '@nestjs/sequelize';
+import { InjectRedis } from '@nestjs-modules/ioredis';
+import type { Redis } from 'ioredis';
+import { literal, Op, type Transaction } from 'sequelize';
+import { Sequelize } from 'sequelize-typescript';
+import { insertNotification, verificationChannel } from '../../notifications/notification.js';
 import {
     type CreateStudentVerificationDto,
     type DeleteStudentVerificationDto,
@@ -14,6 +18,8 @@ import {
 @Injectable()
 export class StudentVerificationRepository {
     constructor(
+        @InjectConnection() private readonly db: Sequelize,
+        @InjectRedis() private readonly redis: Redis,
         @InjectModel(StudentVerification)
         private readonly model: typeof StudentVerification,
     ) {}
@@ -59,6 +65,26 @@ export class StudentVerificationRepository {
         { id, ...changes }: UpdateStudentVerificationDto,
         transaction?: Transaction,
     ): Promise<boolean> {
+        const status = changes.status;
+        if (status === 'VERIFIED' || status === 'REJECTED' || status === 'MANUAL_REVIEW') {
+            const save = async (tx: Transaction) => {
+                const [, [verification]] = await this.model.update(changes, {
+                    where: { id, status: { [Op.ne]: status } },
+                    transaction: tx, returning: true,
+                });
+                if (!verification) return false;
+
+                const userId = Number(verification.userId);
+                const notice = await insertNotification(this.db, tx, userId, null, 'ACCOUNT_' + status, { verificationId: id });
+                tx.afterCommit(async () => {
+                    // Verification runs in a separate process from the authenticated Socket.IO rooms.
+                    await this.redis.publish(verificationChannel, JSON.stringify({ userId, notice }))
+                        .catch(() => Logger.warn('Verification notification saved but not broadcast', StudentVerificationRepository.name));
+                });
+                return true;
+            };
+            return transaction ? save(transaction) : this.db.transaction(save);
+        }
         const [updatedRows] = await this.model.update(changes, {
             where: { id },
             transaction,

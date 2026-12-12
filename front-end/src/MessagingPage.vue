@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { PhArrowLeft, PhArrowRight, PhArrowsClockwise, PhBriefcase, PhCaretUp, PhCheck, PhMagnifyingGlass, PhMapPin } from "@phosphor-icons/vue";
+import { PhArrowLeft, PhArrowRight, PhArrowUpRight, PhArrowsClockwise, PhBriefcase, PhCaretUp, PhCheck, PhMagnifyingGlass, PhMapPin } from "@phosphor-icons/vue";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import Button from "primevue/button";
@@ -21,7 +21,7 @@ import { useSessionStore } from "./stores/session";
 import { storeToRefs } from "pinia";
 
 const route = useRoute();
-const { socket, connected, connectionError, connect, request } = useMessagingSocket();
+const { on, emit, connected, connectionError, connect, request } = useMessagingSocket();
 const cache = useMessagingCache();
 const sessionStore = useSessionStore();
 const { conversations, linkedConversation, userId, listError, listCursor, listRevision, loadingMore } = storeToRefs(cache);
@@ -322,7 +322,7 @@ async function send() {
 function stopWriting() {
   clearTimeout(writingIdleTimer);
   if (writingConversationId && connected.value) {
-    socket.emit("writing", { conversationId: writingConversationId, writing: false });
+    emit("writing", { conversationId: writingConversationId, writing: false });
   }
   writingConversationId = undefined;
   lastWritingSignal = 0;
@@ -341,7 +341,7 @@ watch(draft, (value) => {
   }
   const now = Date.now();
   if (writingConversationId !== conversationId || now - lastWritingSignal >= writingIdleMs) {
-    socket.emit("writing", { conversationId, writing: true });
+    emit("writing", { conversationId, writing: true });
     writingConversationId = conversationId;
     lastWritingSignal = now;
   }
@@ -382,10 +382,10 @@ watch(connected, (online) => {
 watch(viewingProfile, (visible) => {
   if (!visible) void markVisibleMessagesRead();
 }, { flush: "post" });
-socket.on("message:new", (message: ChatMessage) => {
+on("message:new", (message: ChatMessage) => {
   if (message.conversationId === selection.value && message.senderId === current.value?.recipientId) clearRecipientWriting();
 });
-socket.on("writing", (event: { conversationId: string; userId: string; writing: boolean }) => {
+on("writing", (event: { conversationId: string; userId: string; writing: boolean }) => {
   if (event.conversationId !== current.value?.id || event.userId !== current.value.recipientId) return;
   clearRecipientWriting();
   if (event.writing) {
@@ -477,7 +477,7 @@ onBeforeUnmount(() => {
                   class="shrink-0 text-[11px] tabular-nums text-slate-500"
                 >{{ conversationTime.format(new Date(conversation.lastMessage.createdAt)) }}</time>
               </span>
-              <span class="truncate text-xs leading-4 text-violet-700">{{ conversation.missionTitle }}</span>
+              <span class="truncate text-xs font-medium leading-4 text-violet-700">{{ conversation.missionTitle }}</span>
               <span class="flex min-h-5 min-w-0 items-center justify-between gap-2">
                 <span class="min-w-0 truncate text-xs leading-5 text-slate-600">{{ messagePreview(conversation.lastMessage) }}</span>
                 <template v-if="conversation.unreadCount > 0">
@@ -541,8 +541,11 @@ onBeforeUnmount(() => {
               v-for="(message, index) in history" :key="message.id"
               :data-message-id="message.id"
               :data-incoming-id="message.senderId === current.recipientId ? message.id : undefined"
-              class="grid min-w-0 max-w-[95%] grid-cols-[1.5rem_minmax(0,1fr)] items-end gap-x-1.5 gap-y-0.5 text-sm"
-              :class="message.senderId === userId ? 'justify-self-end' : 'justify-self-start'"
+              class="grid min-w-0 grid-cols-[1.5rem_minmax(0,1fr)] items-end gap-x-1.5 gap-y-0.5 text-sm"
+              :class="[
+                message.senderId === userId ? 'justify-self-end' : 'justify-self-start',
+                typeof message.content === 'string' ? 'max-w-[calc(75%+1.875rem)]' : 'max-w-[95%]',
+              ]"
             >
               <PublicStudentAvatar
                 v-if="message.senderId === current.recipientId && history[index + 1]?.senderId !== message.senderId"
@@ -551,16 +554,21 @@ onBeforeUnmount(() => {
                 class="col-start-1 row-start-1 size-6 text-[0.6rem]"
               />
               <div
-                class="relative col-start-2 row-start-1 grid min-w-0 cursor-pointer gap-1.5 rounded-2xl px-3 py-2"
-                :class="message.senderId === userId ? 'bg-violet-100/90' : 'bg-white/90'"
+                class="relative col-start-2 row-start-1 grid min-w-0 max-w-full cursor-pointer gap-1.5"
+                :class="[
+                  message.senderId === userId ? 'outgoing justify-self-end' : 'justify-self-start',
+                  typeof message.content !== 'string' && 'type' in message.content && message.content.type === 'photo'
+                    ? ['rounded-2xl px-3 py-2', message.senderId === userId ? 'bg-violet-100/90' : 'bg-white/90']
+                    : 'grid-cols-1',
+                ]"
                 @click="clickMessage($event, message.id)"
               >
                 <button
                   type="button" class="pointer-events-none absolute inset-0 rounded-2xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-500"
-                  :aria-label="expandedDates.has(message.id) ? 'Masquer la date du message' : 'Afficher la date du message'"
+                  :aria-label="expandedDates.has(message.id) ? 'Masquer la date et l’heure du message' : 'Afficher la date et l’heure du message'"
                   :aria-expanded="expandedDates.has(message.id)" @click.stop="toggleDate(message.id)"
                 />
-                <p v-if="typeof message.content === 'string'" class="whitespace-pre-wrap wrap-anywhere">{{ message.content }}</p>
+                <p v-if="typeof message.content === 'string'" class="chat-text">{{ message.content }}</p>
                 <template v-else-if="'type' in message.content && message.content.type === 'photo'">
                   <button
                     v-if="message.content.url" type="button" aria-label="Agrandir la photo"
@@ -575,42 +583,61 @@ onBeforeUnmount(() => {
                 <template v-else-if="'type' in message.content && message.content.type === 'location'">
                   <a
                     :href="locationMapUrl(message.content)" rel="noreferrer"
-                    class="flex items-center gap-2 rounded-xl p-1 hover:bg-violet-50 focus-visible:outline-2 focus-visible:outline-violet-500"
+                    class="shared-card location-card flex min-w-0 items-center gap-3 p-3 focus-visible:outline-2 focus-visible:outline-violet-700"
                   >
-                    <PhMapPin class="size-6 shrink-0 text-violet-800" aria-hidden="true" />
-                    <span class="grid gap-1">
-                      <strong>Position partagée</strong>
-                      <span class="text-xs text-violet-800">Ouvrir dans Google Maps</span>
+                    <span class="grid size-11 shrink-0 place-items-center rounded-[10px] bg-[#EDE9FE]">
+                      <PhMapPin weight="duotone" :size="24" class="text-violet-700" aria-hidden="true" />
                     </span>
+                    <span class="grid min-w-0 gap-0.5 wrap-anywhere">
+                      <strong class="font-semibold">Position partagée</strong>
+                      <span class="text-xs text-[#77738A]">Ouvrir dans Google Maps</span>
+                    </span>
+                    <PhArrowUpRight class="ml-auto size-4 shrink-0 text-violet-700" aria-hidden="true" />
                   </a>
-                  <p v-if="message.content.text" class="whitespace-pre-wrap wrap-anywhere">{{ message.content.text }}</p>
+                  <p v-if="message.content.text" class="chat-text">{{ message.content.text }}</p>
                 </template>
                 <template v-else>
-                  <article v-if="missionLink" class="grid gap-1.5">
-                    <p class="inline-flex items-center gap-2 text-sm text-violet-800"><PhBriefcase class="size-4 shrink-0" aria-hidden="true" /> Mission partagée</p>
-                    <ConversationMissionHeader
-                      :title="current.missionTitle" :category-id="current.missionCategoryId"
-                      :image-url="missionCover" :to="missionLink" variant="embedded"
-                    />
-                    <MissionSchedule :location="current.missionLocation" :datetime="current.missionDatetime" />
-                    <MissionPriceBadge :price="current.missionPrice" fixed-decimals />
-                    <RouterLink :to="missionLink" class="inline-flex w-fit items-center gap-2 rounded-sm font-semibold text-violet-800 hover:underline focus-visible:outline-2">
+                  <article class="shared-card w-[340px] max-w-full overflow-hidden">
+                    <p class="flex items-center gap-2 bg-[#EDE9FE] px-3 py-2.5 font-semibold text-violet-700">
+                      <PhBriefcase class="size-4 shrink-0" aria-hidden="true" /> Mission partagée
+                    </p>
+                    <div class="grid grid-cols-1 gap-2.5 p-3">
+                      <ConversationMissionHeader
+                        :title="current.missionTitle" :category-id="current.missionCategoryId"
+                        :image-url="missionLink ? missionCover : undefined" :to="missionLink" variant="embedded"
+                      />
+                      <template v-if="missionLink">
+                        <MissionSchedule class="flex-col items-start! pb-0! text-xs! text-[#77738A]!" :location="current.missionLocation" :datetime="current.missionDatetime" />
+                        <MissionPriceBadge class="bg-transparent! p-0! font-bold! text-[#1E193B]! ring-0!" :price="current.missionPrice" fixed-decimals />
+                      </template>
+                      <p v-else class="text-[#77738A]">Cette mission a été retirée.</p>
+                    </div>
+                    <RouterLink
+                      v-if="missionLink" :to="missionLink"
+                      class="flex items-center justify-between gap-2 border-t border-[#EAE7EF] bg-[#FAF9FF] px-3 py-2.5 font-semibold text-violet-700 hover:bg-[#EDE9FE] focus-visible:outline-2 focus-visible:-outline-offset-2"
+                    >
                       Voir la mission <PhArrowRight class="size-4 shrink-0" aria-hidden="true" />
                     </RouterLink>
                   </article>
-                  <article v-else class="grid gap-1.5">
-                    <ConversationMissionHeader :title="current.missionTitle" :category-id="current.missionCategoryId" variant="embedded" />
-                    <p class="text-slate-600">Cette mission a été retirée.</p>
-                  </article>
-                  <p v-if="message.content.text" class="whitespace-pre-wrap wrap-anywhere">{{ message.content.text }}</p>
+                  <p v-if="message.content.text" class="chat-text">{{ message.content.text }}</p>
                 </template>
               </div>
-              <div class="col-start-2 flex min-w-0 flex-wrap items-center gap-x-1.5 px-1 text-[10px] leading-4 text-slate-600"
+              <div class="col-start-2 flex min-w-0 flex-wrap items-center gap-x-1.5 px-1 text-[10px] leading-4 text-slate-600 empty:hidden"
                 :class="message.senderId === userId ? 'justify-end' : 'justify-start'"
               >
-                <time :datetime="message.createdAt" :title="date.format(new Date(message.createdAt))" class="tabular-nums">
-                  {{ expandedDates.has(message.id) ? date.format(new Date(message.createdAt)) : conversationTime.format(new Date(message.createdAt)) }}
-                </time>
+                <Transition
+                  enter-active-class="transition duration-150 ease-out motion-reduce:transition-none"
+                  enter-from-class="translate-y-0.5 scale-90 opacity-0 motion-reduce:translate-none motion-reduce:scale-none"
+                  leave-active-class="transition-opacity duration-150 ease-out motion-reduce:transition-none"
+                  leave-to-class="opacity-0"
+                >
+                  <time
+                    v-if="expandedDates.has(message.id)" :datetime="message.createdAt"
+                    class="tabular-nums" :class="message.senderId === userId ? 'origin-right' : 'origin-left'"
+                  >
+                    {{ date.format(new Date(message.createdAt)) }}
+                  </time>
+                </Transition>
                 <button
                   v-if="expandedDates.has(message.id) && typeof message.content !== 'string' && 'type' in message.content && message.content.type === 'photo' && message.content.url"
                   type="button" class="text-violet-800 underline" @click="photoPreview = message.content.url"
@@ -666,3 +693,46 @@ onBeforeUnmount(() => {
     </Dialog>
   </main>
 </template>
+
+<style scoped>
+.chat-text {
+  justify-self: start;
+  max-width: 100%;
+  padding: 10px 14px;
+  border: 1px solid #e5e1ec;
+  border-radius: 18px 18px 18px 5px;
+  background: #fff;
+  color: #1e193b;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.outgoing .chat-text {
+  justify-self: end;
+  border: 0;
+  border-radius: 18px 18px 5px 18px;
+  background: var(--color-violet-700);
+  color: #fff;
+}
+
+.shared-card {
+  justify-self: start;
+  max-width: 100%;
+  border: 1px solid #ddd6fe;
+  border-radius: 14px;
+  background: #fff;
+  color: #1e193b;
+}
+
+.outgoing .shared-card {
+  justify-self: end;
+}
+
+.location-card {
+  transition: background-color var(--app-hover-duration) ease-out;
+}
+
+.location-card:hover {
+  background-color: #faf9ff;
+}
+</style>

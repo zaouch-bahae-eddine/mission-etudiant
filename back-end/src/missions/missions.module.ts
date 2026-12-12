@@ -10,6 +10,7 @@ import { User } from '../users/user.model.js';
 import { StudentProfile } from '../student/profile/student-profile.model.js';
 import { FileManagerService } from '../file/file-manager.service.js';
 import { S3Module } from '../s3/s3.module.js';
+import { MissionImageReader } from './mission-image-reader.js';
 import { MissionImage } from './mission-image.model.js';
 import { MissionImagesService } from './mission-images.service.js';
 import { ConversationCacheModule } from '../messaging/conversation-cache.module.js';
@@ -29,7 +30,7 @@ import { MissionCategoriesRepository } from './mission-categories.repository.js'
         CacheModule,
     ],
     controllers: [MissionController, MissionCategoriesController],
-    providers: [MissionsService, MissionImagesService, MissionCategoriesRepository, FileManagerService],
+    providers: [MissionsService, MissionImageReader, MissionImagesService, MissionCategoriesRepository, FileManagerService],
     exports: [MissionsService],
 })
 export class MissionsModule {}

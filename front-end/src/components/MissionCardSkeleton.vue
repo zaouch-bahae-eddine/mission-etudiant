@@ -40,14 +40,15 @@ defineProps<{
         </div>
         <Skeleton :width="variant === 'applications' ? '5.5rem' : '4rem'" height="1.5rem" border-radius="999px" />
       </div>
-      <Skeleton width="7rem" height="1.25rem" border-radius="999px" />
+      <Skeleton v-if="variant !== 'applications'" width="7rem" height="1.25rem" border-radius="999px" />
       <div class="flex items-center justify-between gap-2">
         <Skeleton width="45%" height="1rem" />
         <Skeleton v-if="variant === 'applications'" width="4rem" height="1.5rem" border-radius="999px" />
       </div>
-      <div v-if="variant === 'detail' || focused" class="grid grid-cols-2 gap-3 sm:grid-cols-3">
+      <div v-if="variant === 'detail' || focused || variant === 'applications'" class="grid grid-cols-2 gap-3 sm:grid-cols-3">
         <Skeleton v-for="photo in 2" :key="photo" width="100%" height="auto" border-radius="0.75rem" class="aspect-4/3" />
       </div>
+      <Skeleton v-if="variant === 'applications'" width="7rem" height="1.25rem" border-radius="999px" />
       <div class="grid gap-2">
         <Skeleton width="96%" height="0.875rem" />
         <Skeleton width="76%" height="0.875rem" />
